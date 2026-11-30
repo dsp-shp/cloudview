@@ -1,0 +1,26 @@
+[project]
+name = "cloudview"
+version = "0.1.0"
+description = "Encrypted & compressed cloud files preview app"
+readme = "README.md"
+authors = [
+    { name = "Ivan", email = "dsp_shp@icloud.com" }
+]
+requires-python = ">=3.13"
+dependencies = [
+    "fastapi",
+    "uvicorn",
+    "ipython",
+    "ffmpeg-python",
+    "rclone-python",
+    "cryptography>=37",
+    "py7zr",
+    "Pillow"
+]
+
+[project.scripts]
+cloudview = "cloudview:main"
+
+[build-system]
+requires = ["uv_build>=0.13.1,<0.14.0"]
+build-backend = "uv_build"
