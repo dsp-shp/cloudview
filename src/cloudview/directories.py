@@ -10,13 +10,14 @@ from cloudview.encryption import Key
 from cloudview.files import _try_decrypt_name, process_file
 
 
-# TODO: remove it as we assume dir is always encrypted in any possible way
 class Directory:
     """A plaintext directory descriptor with its corresponding encrypted path.
 
     Creating a descriptor only calculates paths; it does not rename or create
     directories on disk.
     """
+
+    # TODO: add metadata
 
     def __init__(self, path: str | os.PathLike[str], key: Key) -> None:
         self.path = Path(path)

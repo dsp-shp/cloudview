@@ -12,7 +12,6 @@ dependencies = [
     "uvicorn",
     "ipython",
     "ffmpeg-python",
-    "rclone-python",
     "cryptography>=37",
     "py7zr",
     "Pillow"

@@ -89,6 +89,8 @@
       const [unlockError, setUnlockError] = useState("");
       const videoController = useRef(null);
       const path = route.path;
+      const fullscreenStatus = openedImage?.preview_path
+        ? openedImage.preview_status : openedImage?.status;
 
       useEffect(() => {
         let cancelled = false;
@@ -240,29 +242,38 @@
 
       useEffect(() => {
         if (!unlocked) return;
-        const timer = window.setInterval(async () => {
+        const pending = status => ["queued", "downloading", "decrypting"].includes(status);
+        const hasPendingDownloads = entries.some(entry =>
+          pending(entry.status) || pending(entry.preview_status));
+        if (!hasPendingDownloads) return;
+
+        // The route contains a file path while its fullscreen preview is open;
+        // /api/list needs the containing directory to refresh that file's status.
+        const listPath = openedImage ? parentPath(path) : path;
+        let cancelled = false;
+        const timer = window.setTimeout(async () => {
           try {
-            const response = await fetch(`/api/list?path=${encodeURIComponent(path)}`);
+            const response = await fetch(`/api/list?path=${encodeURIComponent(listPath)}`);
             if (!response.ok) return;
             const data = await response.json();
+            if (cancelled) return;
             if (data.inaccessible) {
               setEntries([]);
               setOpenedImage(null);
               setLocation(data.display_path);
               return;
             }
-            setEntries(current => current.map(entry => {
-              const updated = data.entries.find(item => item.path === entry.path);
-              return updated || entry;
-            }));
-            setOpenedImage(current => {
-              if (!current) return current;
-              return data.entries.find(item => item.path === current.path) || current;
-            });
+            setEntries(data.entries);
+            setOpenedImage(current => current
+              ? data.entries.find(item => item.path === current.path) || current
+              : current);
           } catch (_) {}
         }, 500);
-        return () => window.clearInterval(timer);
-      }, [path, unlocked]);
+        return () => {
+          cancelled = true;
+          window.clearTimeout(timer);
+        };
+      }, [entries, openedImage, path, unlocked]);
 
       async function submitPassword(event) {
         event.preventDefault();
@@ -386,6 +397,9 @@
                         alt: openedImage.label,
                         onError: event => retryPreview(event, `/api/image?path=${encodeURIComponent(openedImage.preview_path)}`),
                       })
+                    : openedImage.preview_status === "failed"
+                      ? h("span", { class: "video-error", role: "alert" },
+                          openedImage.preview_error || "Не удалось загрузить превью видео")
                     : openedImage.preview_path
                       ? h("span", { class: "download-state", role: "status" },
                           h("span", { class: "spinner", "aria-hidden": "true" }), "Загрузка превью…")
@@ -411,10 +425,14 @@
                   ),
                   error && h("div", { class: "video-error", role: "alert" }, error),
                 )
-            : openedImage.status && openedImage.status !== "ready"
+            : fullscreenStatus === "failed"
+              ? h("div", { class: "download-state", role: "alert" },
+                  openedImage.preview_error || openedImage.error || "Не удалось загрузить превью")
+            : fullscreenStatus && fullscreenStatus !== "ready"
               ? h("div", { class: "download-state", role: "status" },
                   h("span", { class: "spinner", "aria-hidden": "true" }),
-                  openedImage.status === "decrypting" ? "Расшифровка…" : `Загрузка… ${openedImage.progress || 0}%`)
+                  openedImage.preview_status === "decrypting" ? "Расшифровка превью…" :
+                    `Загрузка превью… ${openedImage.preview_progress ?? openedImage.progress ?? 0}%`)
               : h("img", {
                   src: `/api/image?path=${encodeURIComponent(openedImage.preview_path)}`,
                   alt: openedImage.label,

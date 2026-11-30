@@ -102,6 +102,7 @@ class OtherEncryptMixin:
             header_encryption=True,
         ) as archive:
             archive.write(self.decrypted_path, arcname=self.decrypted_path.name)
+        # TODO: add except fallback here
         with create_thumbnail(self.decrypted_path) as thumbnail:
             process_file(thumbnail, self.key).encrypt_content(self.encrypted_path.parent / self.key.encrypt_text('.thumbnails') / self.key.encrypt_text(f'{self.decrypted_path.name}.jpg'))
 
