@@ -14,7 +14,8 @@ dependencies = [
     "ffmpeg-python",
     "cryptography>=37",
     "py7zr",
-    "Pillow"
+    "Pillow",
+    "tqdm"
 ]
 
 [project.scripts]

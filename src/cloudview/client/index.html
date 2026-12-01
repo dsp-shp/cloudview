@@ -1,12 +1,15 @@
 <!doctype html>
-<html lang="ru">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
   <title>Cloudview</title>
   <style>
-    :root { color-scheme: light dark; font: 16px system-ui, sans-serif; }
-    body { max-width: 1280px; margin: 3rem auto; padding: 0 1rem; overflow-x: hidden; }
+    :root { color-scheme: light dark; font: 16px 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
+    body { max-width: 1280px; margin: 0rem auto; padding: 0 1rem; overflow-x: hidden; }
     .login { min-height: calc(100vh - 6rem); display: grid; place-items: center; }
     .login form { width: min(100%, 24rem); display: grid; gap: 1rem; }
     .login input { box-sizing: border-box; width: 100%; padding: .8rem; font: inherit; }
@@ -14,7 +17,10 @@
     h1 { margin-bottom: .3rem; }
     #location { color: GrayText; overflow-wrap: anywhere; margin-bottom: 1.5rem; }
     button { font: inherit; cursor: pointer; }
-    #entries { display: grid; width: 100vw; margin-left: calc(50% - 50vw); box-sizing: border-box; grid-template-columns: repeat(auto-fill, minmax(min(220px, calc(50vw - 1px)), 1fr)); gap: 1px; padding: 0; list-style: none; background: color-mix(in srgb, CanvasText 24%, Canvas); }
+    #entries { display: grid; gap: 2rem; width: 100vw; margin-left: calc(50% - 50vw); box-sizing: border-box; }
+    .entry-group { min-width: 0; }
+    .group-title { margin: 0 0 .7rem; padding: 0 1rem .55rem; border-bottom: 1px solid color-mix(in srgb, CanvasText 18%, Canvas); color: GrayText; font-size: .95rem; font-weight: 600; letter-spacing: .04em; }
+    .entry-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(220px, calc(50vw - 1px)), 1fr)); gap: 1px; padding: 0; list-style: none; background: color-mix(in srgb, CanvasText 0%, Canvas); margin: 0rem; }
     .card { min-width: 0; overflow: hidden; background: Canvas; }
     .card button { border: 0; color: inherit; }
     .entry { display: block; width: 100%; aspect-ratio: 1; padding: 0; border: 0; text-align: center; background: Canvas; }
@@ -77,6 +83,7 @@
     function App() {
       const [route, setRoute] = useState(readRoute());
       const [entries, setEntries] = useState([]);
+      const [listStale, setListStale] = useState(false);
       const [location, setLocation] = useState("/");
       const [error, setError] = useState("");
       const [openedImage, setOpenedImage] = useState(null);
@@ -88,6 +95,8 @@
       const [unlocking, setUnlocking] = useState(false);
       const [unlockError, setUnlockError] = useState("");
       const videoController = useRef(null);
+      const selectedEntryRef = useRef(null);
+      const directoryPathRef = useRef(null);
       const path = route.path;
       const fullscreenStatus = openedImage?.preview_path
         ? openedImage.preview_status : openedImage?.status;
@@ -113,6 +122,20 @@
         setVideoUrl("");
         setVideoLoading(false);
         setVideoProgress(0);
+      }
+
+      function openEntry(entry, replace = false) {
+        videoController.current?.abort();
+        videoController.current = null;
+        if (replace) window.history.replaceState({ cloudviewRoute: true }, "", routeUrl(entry.path));
+        else window.history.pushState({ cloudviewRoute: true }, "", routeUrl(entry.path));
+        selectedEntryRef.current = entry;
+        setRoute({ path: entry.path });
+        setOpenedImage(entry);
+        setVideoUrl("");
+        setVideoLoading(false);
+        setVideoProgress(0);
+        if (entry.is_video) loadVideo(entry);
       }
 
       function closePreview() {
@@ -153,7 +176,7 @@
               event.preventDefault();
               const offset = event.key === "ArrowRight" ? 1 : -1;
               const next = media[(index + offset + media.length) % media.length];
-              navigate(next.path, true);
+              openEntry(next, true);
             }
           } else if (event.key === "Escape" && path) {
             event.preventDefault();
@@ -177,18 +200,23 @@
           });
           if (!startResponse.ok) {
             const data = await startResponse.json();
-            throw new Error(data.detail || "Не удалось загрузить видео");
+            throw new Error(data.detail || "Could not load video");
           }
-          const { job_id: jobId } = await startResponse.json();
+          const { job_id: jobId, video_url: readyVideoUrl } = await startResponse.json();
+          if (readyVideoUrl) {
+            setVideoProgress(100);
+            setVideoUrl(readyVideoUrl);
+            return;
+          }
 
           while (!controller.signal.aborted) {
             const statusResponse = await fetch(`/api/video/jobs/${jobId}`, {
               signal: controller.signal,
             });
             const status = await statusResponse.json();
-            if (!statusResponse.ok) throw new Error(status.detail || "Не удалось получить состояние видео");
+            if (!statusResponse.ok) throw new Error(status.detail || "Could not get video status");
             setVideoProgress(status.progress);
-            if (status.status === "failed") throw new Error(status.error || "Не удалось подготовить видео");
+            if (status.status === "failed") throw new Error(status.error || "Could not prepare video");
             if (status.status === "ready") {
               setVideoUrl(status.video_url);
               break;
@@ -205,14 +233,25 @@
 
       useEffect(() => {
         if (!unlocked) return;
+        const selected = selectedEntryRef.current;
+        if (selected?.path === path) {
+          selectedEntryRef.current = null;
+          setOpenedImage(selected);
+          return;
+        }
+        if (directoryPathRef.current === path) {
+          setOpenedImage(null);
+          return;
+        }
         let cancelled = false;
         setError("");
         setOpenedImage(null);
         setEntries([]);
+        setListStale(false);
         fetch(`/api/list?path=${encodeURIComponent(path)}`)
           .then(async response => {
             const data = await response.json();
-            if (!response.ok) throw new Error(data.detail || "Не удалось прочитать директорию");
+            if (!response.ok) throw new Error(data.detail || "Could not read directory");
             return { type: "directory", data };
           })
           .catch(async error => {
@@ -228,14 +267,17 @@
           })
           .then(result => {
             if (cancelled) return;
+            directoryPathRef.current = result.type === "file" ? parentPath(path) : path;
             setLocation(result.data.display_path);
             setEntries(result.data.entries);
+            setListStale(Boolean(result.data.stale));
             if (result.type === "file") setOpenedImage(result.selected);
           })
           .catch(err => {
             if (cancelled) return;
             setError(err.message);
             setEntries([]);
+            setListStale(false);
           });
         return () => { cancelled = true; };
       }, [path, unlocked]);
@@ -245,35 +287,53 @@
         const pending = status => ["queued", "downloading", "decrypting"].includes(status);
         const hasPendingDownloads = entries.some(entry =>
           pending(entry.status) || pending(entry.preview_status));
-        if (!hasPendingDownloads) return;
+        if (!hasPendingDownloads && !listStale) return;
 
         // The route contains a file path while its fullscreen preview is open;
-        // /api/list needs the containing directory to refresh that file's status.
+        // statuses are grouped by the containing directory path.
         const listPath = openedImage ? parentPath(path) : path;
         let cancelled = false;
         const timer = window.setTimeout(async () => {
           try {
-            const response = await fetch(`/api/list?path=${encodeURIComponent(listPath)}`);
+            if (listStale) {
+              const response = await fetch(
+                `/api/list?path=${encodeURIComponent(listPath)}&cached=true`);
+              if (!response.ok) return;
+              const data = await response.json();
+              if (cancelled) return;
+              setEntries(data.entries);
+              setLocation(data.display_path);
+              setListStale(Boolean(data.stale));
+              setOpenedImage(current => current
+                ? data.entries.find(item => item.path === current.path) || current
+                : current);
+              return;
+            }
+            const response = await fetch(`/api/status?path=${encodeURIComponent(listPath)}`);
             if (!response.ok) return;
             const data = await response.json();
             if (cancelled) return;
-            if (data.inaccessible) {
-              setEntries([]);
-              setOpenedImage(null);
-              setLocation(data.display_path);
-              return;
-            }
-            setEntries(data.entries);
-            setOpenedImage(current => current
-              ? data.entries.find(item => item.path === current.path) || current
-              : current);
+            const applyStatus = entry => {
+              const updated = { ...entry };
+              const fileStatus = data.downloads[entry.path];
+              if (fileStatus) Object.assign(updated, fileStatus);
+              const previewStatus = entry.preview_path && data.downloads[entry.preview_path];
+              if (previewStatus) {
+                updated.preview_status = previewStatus.status;
+                updated.preview_progress = previewStatus.progress;
+                updated.preview_error = previewStatus.error;
+              }
+              return updated;
+            };
+            setEntries(current => current.map(applyStatus));
+            setOpenedImage(current => current ? applyStatus(current) : current);
           } catch (_) {}
         }, 500);
         return () => {
           cancelled = true;
           window.clearTimeout(timer);
         };
-      }, [entries, openedImage, path, unlocked]);
+      }, [entries, listStale, openedImage, path, unlocked]);
 
       async function submitPassword(event) {
         event.preventDefault();
@@ -286,7 +346,7 @@
             body: JSON.stringify({ password }),
           });
           const data = await response.json();
-          if (!response.ok) throw new Error(data.detail || "Не удалось разблокировать Cloudview");
+          if (!response.ok) throw new Error(data.detail || "Could not unlock Cloudview");
           setUnlocked(true);
           setPassword("");
         } catch (err) {
@@ -301,33 +361,43 @@
         try {
           const response = await fetch(`/api/open-in-finder?path=${encodeURIComponent(path)}`, { method: "POST" });
           const data = await response.json();
-          if (!response.ok) throw new Error(data.detail || "Не удалось открыть папку в Finder");
+          if (!response.ok) throw new Error(data.detail || "Could not open folder in Finder");
         } catch (err) {
           setError(err.message);
         }
       }
 
+      const groups = [
+        { title: "Folders", entries: entries.filter(entry => entry.is_dir) },
+        { title: "Photos", entries: entries.filter(entry => !entry.is_dir && entry.is_image) },
+        { title: "Videos", entries: entries.filter(entry => !entry.is_dir && entry.is_video) },
+        { title: "Other", entries: entries.filter(entry => !entry.is_dir && !entry.is_image && !entry.is_video) },
+      ].filter(group => group.entries.length);
+
       if (!unlocked) return h("main", { class: "login" },
         h("form", { onSubmit: submitPassword },
           h("h1", null, "Cloudview"),
-          h("label", { for: "password" }, "Введите пароль"),
+          h("label", { for: "password" }, "Enter your password"),
           h("input", {
             id: "password", type: "password", value: password, required: true, autoFocus: true,
             autoComplete: "current-password", onInput: event => setPassword(event.currentTarget.value),
           }),
           h("div", { id: "error", role: "alert" }, unlockError),
-          h("button", { type: "submit", disabled: unlocking || !password }, unlocking ? "Разблокировка…" : "Продолжить"),
+          h("button", { type: "submit", disabled: unlocking || !password }, unlocking ? "Unlocking…" : "Continue"),
         ),
       );
 
       return h("main", null,
         !openedImage && h("section", null,
           h("h1", null, "Cloudview"),
-          h("button", { type: "button", disabled: !path, onClick: () => navigate(parentPath(path)) }, "← Назад"),
+          h("button", { type: "button", disabled: !path, onClick: () => navigate(parentPath(path)) }, "← Back"),
           h("button", { type: "button", onClick: openInFinder }, "Open in Finder"),
           h("div", { id: "location" }, location),
           h("div", { id: "error", role: "alert" }, error),
-          h("ul", { id: "entries" }, entries.map(entry => {
+          h("div", { id: "entries" }, groups.map(group =>
+            h("section", { class: "entry-group", key: group.title },
+              h("h2", { class: "group-title" }, `${group.title} · ${group.entries.length}`),
+              h("ul", { class: "entry-grid" }, group.entries.map(entry => {
             const isVideo = entry.is_video;
             const previewUrl = entry.preview_path
               ? `/api/image?path=${encodeURIComponent(entry.preview_path)}` : "";
@@ -342,31 +412,32 @@
                   onError: event => retryPreview(event, previewUrl),
                 })
               : h("span", { class: "placeholder", "aria-hidden": "true" }, entry.is_dir ? "📁" : isVideo ? "🎬" : "📄");
-            const pending = (!isVideo && entry.status && entry.status !== "ready") ||
-              (entry.preview_path && !previewReady);
+            const active = status => ["queued", "downloading", "decrypting"].includes(status);
+            const failed = entry.status === "failed" || entry.preview_status === "failed";
+            const pending = active(entry.status) || active(entry.preview_status) || failed;
             const progress = entry.preview_path && !previewReady
               ? entry.preview_progress : entry.progress;
             const contents = h("span", { class: "preview" }, preview,
               pending && h("span", { class: "download-state", role: "status" },
                 h("span", { class: "spinner", "aria-hidden": "true" }),
-                entry.status === "decrypting" ? "Расшифровка…" : entry.status === "failed" ? "Ошибка загрузки" :
-                  entry.status === "queued" || entry.preview_status === "queued" ? "Ожидание загрузки…" : `Загрузка… ${progress || 0}%`));
+                failed ? "Download failed" :
+                  entry.status === "decrypting" || entry.preview_status === "decrypting" ? "Decrypting…" :
+                    entry.status === "queued" || entry.preview_status === "queued" ? "Waiting to download…" : `Downloading… ${progress || 0}%`));
             return h("li", { class: "card", key: entry.path }, entry.is_dir || entry.preview_path || entry.is_video
               ? h("button", {
                   class: "entry",
                   type: "button",
                   title: entry.name,
-                  "aria-label": entry.is_dir ? `Открыть папку: ${entry.label}` : `Открыть превью: ${entry.label}`,
+                  "aria-label": entry.is_dir ? `Open folder: ${entry.label}` : `Open preview: ${entry.label}`,
                   onClick: () => {
                     if (entry.is_dir) navigate(entry.path);
-                    else {
-                      videoController.current?.abort();
-                      navigate(entry.path);
-                    }
+                    else openEntry(entry);
                   },
                 }, contents)
               : h("div", { class: "entry", title: entry.name }, contents));
-          })),
+              })),
+            ),
+          )),
         ),
         openedImage && h("div", {
           class: "fullscreen",
@@ -378,7 +449,7 @@
           h("button", {
             class: "close",
             type: "button",
-            "aria-label": "Закрыть",
+            "aria-label": "Close",
             onClick: closePreview,
           }, "×"),
           openedImage.is_video
@@ -386,8 +457,8 @@
               ? h("video", {
                   class: "video-stage",
                   src: videoUrl,
-                  controls: true,
                   autoPlay: true,
+                  controls: true,
                   playsInline: true,
                 })
               : h("div", { class: "video-stage" },
@@ -399,16 +470,16 @@
                       })
                     : openedImage.preview_status === "failed"
                       ? h("span", { class: "video-error", role: "alert" },
-                          openedImage.preview_error || "Не удалось загрузить превью видео")
+                          openedImage.preview_error || "Could not load video preview")
                     : openedImage.preview_path
                       ? h("span", { class: "download-state", role: "status" },
-                          h("span", { class: "spinner", "aria-hidden": "true" }), "Загрузка превью…")
+                          h("span", { class: "spinner", "aria-hidden": "true" }), "Loading preview…")
                       : h("span", { class: "placeholder", "aria-hidden": "true" }, "🎬"),
                   h("button", {
                     class: "play",
                     type: "button",
                     disabled: videoLoading,
-                    "aria-label": videoLoading ? "Загрузка видео" : "Запустить видео",
+                    "aria-label": videoLoading ? "Loading video" : "Play video",
                     onClick: () => loadVideo(openedImage),
                   },
                     h("svg", { class: "progress-ring", viewBox: "0 0 100 100", "aria-hidden": "true" },
@@ -421,18 +492,18 @@
                         "stroke-dashoffset": 283 - (2.83 * videoProgress),
                       }),
                     ),
-                    "▶",
+                    videoLoading ? `${videoProgress}%` : "▶",
                   ),
                   error && h("div", { class: "video-error", role: "alert" }, error),
                 )
             : fullscreenStatus === "failed"
               ? h("div", { class: "download-state", role: "alert" },
-                  openedImage.preview_error || openedImage.error || "Не удалось загрузить превью")
+                  openedImage.preview_error || openedImage.error || "Could not load preview")
             : fullscreenStatus && fullscreenStatus !== "ready"
               ? h("div", { class: "download-state", role: "status" },
                   h("span", { class: "spinner", "aria-hidden": "true" }),
-                  openedImage.preview_status === "decrypting" ? "Расшифровка превью…" :
-                    `Загрузка превью… ${openedImage.preview_progress ?? openedImage.progress ?? 0}%`)
+                  openedImage.preview_status === "decrypting" ? "Decrypting preview…" :
+                    `Loading preview… ${openedImage.preview_progress ?? openedImage.progress ?? 0}%`)
               : h("img", {
                   src: `/api/image?path=${encodeURIComponent(openedImage.preview_path)}`,
                   alt: openedImage.label,

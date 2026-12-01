@@ -1,7 +1,8 @@
-"""File objects and content handlers for Cloudview's encrypted storage."""
+"""File objects and content handlers for encrypted storage."""
 
 from __future__ import annotations
 
+import logging
 import os
 import tempfile
 from pathlib import Path
@@ -10,6 +11,8 @@ from typing import ClassVar
 import py7zr
 
 from cloudview.encryption import Key
+
+logger = logging.getLogger(__name__)
 
 IMAGE_SUFFIXES = frozenset(
     {".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".tif", ".tiff", ".heic"}
@@ -59,7 +62,7 @@ class File:
 
     @property
     def encrypted(self) -> bool:
-        """Whether this object's path refers to a Cloudview encrypted file."""
+        """Whether this object's path refers to an encrypted file."""
         return self._encrypted
 
     @property
@@ -103,8 +106,11 @@ class OtherEncryptMixin:
         ) as archive:
             archive.write(self.decrypted_path, arcname=self.decrypted_path.name)
         # TODO: add except fallback here
-        with create_thumbnail(self.decrypted_path) as thumbnail:
-            process_file(thumbnail, self.key).encrypt_content(self.encrypted_path.parent / self.key.encrypt_text('.thumbnails') / self.key.encrypt_text(f'{self.decrypted_path.name}.jpg'))
+        try:
+            with create_thumbnail(self.decrypted_path) as thumbnail:
+                process_file(thumbnail, self.key).encrypt_content(self.encrypted_path.parent / self.key.encrypt_text('.thumbnails') / self.key.encrypt_text(f'{self.decrypted_path.name}.jpg'))
+        except Exception as e: # noqa: BLE001
+            logger.error(f'Failed thumbnail generation for {self.path}: {e}')
 
 
 class OtherDecryptMixin:

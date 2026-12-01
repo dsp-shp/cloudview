@@ -3,14 +3,21 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import logging
 import mimetypes
+import secrets
+import shlex
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+import urllib.error
+import urllib.request
 import uuid
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -19,14 +26,17 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, Response
 
+from cloudview import SERVICE
 from cloudview.encryption import Key
-from cloudview.files import File, process_file
+from cloudview.files import IMAGE_SUFFIXES, File, process_file
 
-PASSWORD = ""
+logger = logging.getLogger(__name__)
+
 VIDEO_SUFFIXES = frozenset({".mp4", ".mov", ".mkv", ".avi", ".webm"})
+REMOTE_LIST_TTL = 2.0
+REMOTE_TYPE_TTL = 10.0
 VIDEO_PREVIEW_DELAY = 0
 INDEX_HTML = (Path(__file__).parent / "client/index.html").read_text()
-logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -52,13 +62,21 @@ class VideoJob:
 class RemoteStore:
     """Maps remote encrypted objects into the local cache and session workspace."""
 
-    def __init__(self, remote: str, cache: Path, workspace: Path, source_type: str, key: Key) -> None:
+    def __init__(self, remote: str, cache: Path, workspace: Path, source_type: str, key: Key,
+                 local_source: Path | None = None) -> None:
         self.source_type = source_type
         self.remote = remote.rstrip("/")
         self.cache = cache
         self.workspace = workspace
         self.key = key
+        self.local_source = local_source
         self.downloads: dict[str, Download] = {}
+        self._lists: dict[str, tuple[float, list[dict[str, object]]]] = {}
+        self._types: dict[str, tuple[float, bool]] = {}
+        self._listing_cache_root = cache.parent / f"{cache.name}-listings"
+        self._fresh_lists: set[str] = set()
+        self._refreshing_lists: set[str] = set()
+        self._last_list_refresh: dict[str, float] = {}
 
     def source(self, relative: str) -> str:
         if relative.startswith("/"):
@@ -72,23 +90,233 @@ class RemoteStore:
         return source[len(self.remote):].lstrip("/")
 
     def _run(self, *args: str) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(["rclone", *args], capture_output=True, text=True, check=True)
+        command = ["rclone", *args]
+        started = time.monotonic()
+        logger.info("rclone request started: %s", shlex.join(command))
+        try:
+            result = subprocess.run(command, capture_output=True, text=True, check=True)
+        except subprocess.CalledProcessError as exc:
+            elapsed = time.monotonic() - started
+            logger.error(
+                "rclone request failed after %.3fs (exit=%s): %s; stderr=%s",
+                elapsed,
+                exc.returncode,
+                shlex.join(command),
+                (exc.stderr or "").strip(),
+            )
+            raise
+        elapsed = time.monotonic() - started
+        logger.info(
+            "rclone request finished in %.3fs (stdout=%d bytes, stderr=%d bytes): %s",
+            elapsed,
+            len(result.stdout or ""),
+            len(result.stderr or ""),
+            shlex.join(command),
+        )
+        return result
+
+    def _copy_to(self, source: str, destination: Path, item: Download) -> None:
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            rc_port = probe.getsockname()[1]
+        rc_password = secrets.token_urlsafe(24)
+        command = [
+            "rclone", "copyto", source, str(destination),
+            "--rc", "--rc-addr", f"127.0.0.1:{rc_port}",
+            "--rc-user", SERVICE, "--rc-pass", rc_password,
+        ]
+        display_command = [*command[:-1], "<redacted>"]
+        started = time.monotonic()
+        logger.info("rclone request started: %s", shlex.join(display_command))
+        process = subprocess.Popen(
+            command,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            text=True,
+            bufsize=1,
+        )
+        error_lines: list[str] = []
+        assert process.stderr is not None
+
+        def collect_output() -> None:
+            for line in process.stderr:
+                line = line.strip()
+                if line:
+                    error_lines.append(line)
+                    if len(error_lines) > 30:
+                        error_lines.pop(0)
+
+        output_thread = threading.Thread(target=collect_output, daemon=True)
+        output_thread.start()
+        authorization = base64.b64encode(f"{SERVICE}:{rc_password}".encode()).decode("ascii")
+        stats_url = f"http://127.0.0.1:{rc_port}/core/stats"
+        last_logged_progress = -5
+        while process.poll() is None:
+            request = urllib.request.Request(
+                stats_url,
+                data=b"{}",
+                headers={
+                    "Authorization": f"Basic {authorization}",
+                    "Content-Type": "application/json",
+                },
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(request, timeout=1) as response:
+                    stats = json.loads(response.read())
+            except (OSError, ValueError, urllib.error.URLError):
+                time.sleep(0.1)
+                continue
+            transfers = stats.get("transferring") or []
+            percentages = [
+                float(transfer["percentage"])
+                for transfer in transfers
+                if transfer.get("percentage") is not None
+            ]
+            if percentages:
+                item.progress = min(99, max(item.progress, int(max(percentages))))
+                if item.progress >= last_logged_progress + 5:
+                    logger.info("rclone transfer progress: %d%% (%s)", item.progress, source)
+                    last_logged_progress = item.progress
+            time.sleep(0.25)
+        return_code = process.wait()
+        output_thread.join(timeout=1)
+        elapsed = time.monotonic() - started
+        if return_code:
+            stderr = "\n".join(error_lines)
+            logger.error(
+                "rclone request failed after %.3fs (exit=%s): %s; stderr=%s",
+                elapsed, return_code, shlex.join(display_command), stderr,
+            )
+            raise subprocess.CalledProcessError(return_code, display_command, stderr=stderr)
+        logger.info("rclone request finished in %.3fs: %s", elapsed, shlex.join(display_command))
 
     def list_dir(self, source: str) -> list[dict[str, object]]:
+        return self._load_remote_list(source, force=False)
+
+    def _listing_path(self, source: str) -> Path:
+        relative = Path(self.relative(source))
+        if not relative.parts:
+            return self._listing_cache_root / "_root.json"
+        return self._listing_cache_root / relative / "_listing.json"
+
+    def _visible_entries(self, source: str, entries: list[dict[str, object]]) -> list[dict[str, object]]:
+        if self.local_source is None:
+            return entries
+        relative = Path(self.relative(source))
+        excluded = (self.cache, self._listing_cache_root)
+        return [
+            entry for entry in entries
+            if not any(
+                _is_relative_to(
+                    (self.local_source / relative / str(entry["Name"])).resolve(),
+                    path.resolve(),
+                )
+                for path in excluded
+            )
+        ]
+
+    def cached_list(self, source: str) -> list[dict[str, object]] | None:
+        cached = self._lists.get(source)
+        if cached is not None:
+            return cached[1]
+        path = self._listing_path(source)
+        try:
+            entries = json.loads(path.read_text())
+            entries = self._visible_entries(source, entries)
+        except (OSError, ValueError):
+            relative = Path(self.relative(source))
+            cached_directory = self.cache / relative
+            if not cached_directory.is_dir():
+                return None
+            entries = []
+            try:
+                for item in cached_directory.iterdir():
+                    if item.name.startswith("."):
+                        continue
+                    entries.append({
+                        "Name": item.name,
+                        "Path": item.name,
+                        "Size": item.stat().st_size if item.is_file() else -1,
+                        "IsDir": item.is_dir(),
+                    })
+            except OSError:
+                return None
+            if not entries:
+                return None
+        self._remember_list(source, entries)
+        return entries
+
+    def _remember_list(self, source: str, entries: list[dict[str, object]]) -> None:
+        expires = time.monotonic()
+        self._lists[source] = (expires, entries)
+        self._types[source] = (expires, True)
+        for entry in entries:
+            child = source.rstrip("/") + "/" + str(entry["Name"])
+            self._types[child] = (expires, bool(entry.get("IsDir", False)))
+
+    def _save_list(self, source: str, entries: list[dict[str, object]]) -> None:
+        self._remember_list(source, entries)
+        self._fresh_lists.add(source)
+        path = self._listing_path(source)
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            temporary = path.with_suffix(path.suffix + ".tmp")
+            temporary.write_text(json.dumps(entries, ensure_ascii=False))
+            temporary.replace(path)
+        except OSError:
+            logger.exception("Could not persist cached directory listing for %s", source)
+
+    def start_list_refresh(self, source: str) -> None:
+        now = time.monotonic()
+        last_refresh = self._last_list_refresh.get(source, 0)
+        if source not in self._fresh_lists and now - last_refresh < 5:
+            return
+        self._fresh_lists.discard(source)
+        if source in self._refreshing_lists:
+            return
+        self._last_list_refresh[source] = now
+        self._refreshing_lists.add(source)
+        asyncio.create_task(self._refresh_list(source))
+
+    async def _refresh_list(self, source: str) -> None:
+        try:
+            await asyncio.to_thread(self._load_remote_list, source, True)
+        except Exception:
+            logger.exception("Could not refresh directory listing for %s", source)
+        finally:
+            self._refreshing_lists.discard(source)
+
+    def _load_remote_list(self, source: str, force: bool) -> list[dict[str, object]]:
+        cached = self._lists.get(source)
+        if not force and cached is not None and time.monotonic() - cached[0] < REMOTE_LIST_TTL:
+            return cached[1]
         output = self._run("lsjson", source, "--no-modtime").stdout
-        return json.loads(output)
+        entries = self._visible_entries(source, json.loads(output))
+        self._save_list(source, entries)
+        return entries
 
     def exists_dir(self, source: str) -> bool:
+        cached = self._types.get(source)
+        if cached is not None and time.monotonic() - cached[0] < REMOTE_TYPE_TTL:
+            return cached[1]
         try:
             info = json.loads(self._run("lsjson", source, "--stat").stdout)
-            return bool(info.get("IsDir", False))
+            is_dir = bool(info.get("IsDir", False))
+            self._types[source] = (time.monotonic(), is_dir)
+            return is_dir
         except (subprocess.CalledProcessError, FileNotFoundError):
             return False
 
     def is_file(self, source: str) -> bool:
+        cached = self._types.get(source)
+        if cached is not None and time.monotonic() - cached[0] < REMOTE_TYPE_TTL:
+            return not cached[1]
         try:
             info = json.loads(self._run("lsjson", source, "--stat").stdout)
-            return not info.get("IsDir", False)
+            is_file = not info.get("IsDir", False)
+            self._types[source] = (time.monotonic(), not is_file)
+            return is_file
         except (subprocess.CalledProcessError, FileNotFoundError):
             return False
 
@@ -126,7 +354,7 @@ class RemoteStore:
             cached.parent.mkdir(parents=True, exist_ok=True)
             local.parent.mkdir(parents=True, exist_ok=True)
             if not cached.is_file():
-                await asyncio.to_thread(self._run, "copyto", source, str(cached))
+                await asyncio.to_thread(self._copy_to, source, cached, item)
             item.progress = 100
             item.status = "decrypting"
             file = process_file(cached, self.key)
@@ -145,7 +373,7 @@ class RemoteStore:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    workspace = Path(tempfile.mkdtemp(prefix="cloudview-session-"))
+    workspace = Path(tempfile.mkdtemp(prefix=f"{SERVICE}-session-"))
     app.state.workspace = workspace
     app.state.store = None
     try:
@@ -157,43 +385,39 @@ async def lifespan(app: FastAPI):
                     item.task.cancel()
         shutil.rmtree(workspace, ignore_errors=True)
 
+        if not app.state.use_cache:
+            shutil.rmtree(cache_directory(app), ignore_errors=True)
+            shutil.rmtree(f"{cache_directory(app)}-listings", ignore_errors=True)
 
-def create_app(source_root: str | Path | None) -> FastAPI:
+
+def create_app(
+    source_root: str | Path | None,
+    use_cache: bool = True
+) -> FastAPI:
     """Create the app for a local path or an rclone remote specification."""
-    app = FastAPI(title="Cloudview", lifespan=lifespan)
+    app = FastAPI(title=SERVICE.capitalize(), lifespan=lifespan)
     source_type, source_path = source_root.split(':')
     source_path = Path(source_path)
     if source_type.strip() == 'local':
+        source_root = str(Path(source_root.split(':')[1]).expanduser().resolve())
         source_path = source_path.expanduser().resolve()
-    # if source_spec.startswith(":local:"):
-    #     source_type = "local"
-    #     source_root = source_spec
-    # else:
-    #     source_type, source_path = source_spec.split(':', 1)
-    #     if source_type == "local":
-    #         source_path = str(Path(source_path).expanduser())
-    #         source_root = f":local:{source_path}"
-    #     else:
-    #         source_root = f"{source_type}:{source_path.rstrip('/')}"
     app.state.source_type = source_type
     app.state.source_path = source_path
-    app.state.remote = source_root
+    app.state.remote_root = source_root.rstrip("/")
+    app.state.remote = app.state.remote_root
     app.state.key = None
+    app.state.password = ""
+    app.state.use_cache = use_cache
     video_jobs: dict[str, VideoJob] = {}
     video_expiry_tasks: dict[str, asyncio.Task[None]] = {}
 
     def store() -> RemoteStore:
         if app.state.store is None:
-            raise HTTPException(status_code=401, detail="Enter the password to unlock Cloudview")
+            raise HTTPException(status_code=401, detail="Enter the password to unlock files")
         return app.state.store
 
     def has_source_access() -> bool:
-        return store().exists_dir(store().remote) and store().remote.rstrip("/").split("/")[-1] == app.state.key.encrypt_text(PASSWORD)
-
-    def cache_directory(key: Key) -> Path:
-        base = Path.home() / ".cache/cloudview" / app.state.source_type
-        safe_name = str(app.state.source_path).replace(":", "_").strip("/_")
-        return base / safe_name / key.encrypt_text(PASSWORD)
+        return app.state.store is not None
 
     def schedule_video_cleanup(job: VideoJob) -> None:
         previous = video_expiry_tasks.pop(job.id, None)
@@ -211,63 +435,113 @@ def create_app(source_root: str | Path | None) -> FastAPI:
 
     @app.post("/api/unlock")
     async def unlock(request: Request) -> dict[str, bool]:
-        global PASSWORD
         try:
             payload = await request.json()
         except ValueError as exc:
-            raise HTTPException(status_code=400, detail="Некорректное тело запроса") from exc
+            raise HTTPException(status_code=400, detail="Invalid request body") from exc
         password = payload.get("password") if isinstance(payload, dict) else None
         if not isinstance(password, str) or not password:
-            raise HTTPException(status_code=400, detail="Введите пароль")
+            raise HTTPException(status_code=400, detail="Enter your password")
         key = await asyncio.to_thread(Key, password)
-        PASSWORD = password
+        app.state.password = password
         app.state.key = key
-        app.state.remote = str(app.state.remote).rstrip("/") + "/" + key.encrypt_text(password)
-        cache_root = cache_directory(key)
+        app.state.remote = app.state.remote_root + "/" + key.encrypt_text(password)
+        cache_root = cache_directory(app)
         cache_root.mkdir(parents=True, exist_ok=True)
-        app.state.store = RemoteStore(
-            app.state.remote, cache_root, app.state.workspace, app.state.source_type, key
+        new_store = RemoteStore(
+            app.state.remote, cache_root, app.state.workspace, app.state.source_type, key,
+            local_source=app.state.source_path if app.state.source_type.strip() == "local" else None,
         )
+        if not await asyncio.to_thread(new_store.exists_dir, new_store.remote):
+            raise HTTPException(status_code=404, detail="Remote directory not found")
+        app.state.store = new_store
         return {"unlocked": True}
 
     @app.get("/api/list")
-    async def list_directory(path: str = Query(default="")) -> dict[str, object]:
+    async def list_directory(
+        path: str = Query(default=""),
+        cached: bool = Query(default=False),
+    ) -> dict[str, object]:
         if not has_source_access():
             return {"display_path": "/", "entries": [], "inaccessible": True}
         remote = store().source(path)
-        if not store().exists_dir(remote):
-            raise HTTPException(status_code=404, detail="Directory not found")
+        cached_children = store().cached_list(remote)
+        if cached_children is not None:
+            if not cached or remote not in store()._fresh_lists:
+                store().start_list_refresh(remote)
+            children = cached_children
+            stale = remote not in store()._fresh_lists
+        else:
+            if not await asyncio.to_thread(store().exists_dir, remote):
+                raise HTTPException(status_code=404, detail="Directory not found")
+            children = await asyncio.to_thread(store().list_dir, remote)
+            stale = False
         try:
             relative = store().relative(remote)
             display_parts = [store()._plain_name(part) for part in Path(relative).parts]
             result = []
-            for child in store().list_dir(remote):
+            labels: dict[str, str] = {}
+            for child in children:
+                if child.get("IsDir"):
+                    continue
+                name = str(child["Name"])
+                try:
+                    labels[name] = app.state.key.decrypt_text(name)
+                except ValueError:
+                    labels[name] = name
+            has_other_files = any(
+                not child.get("IsDir")
+                and Path(labels[str(child["Name"])]).suffix.lower() not in IMAGE_SUFFIXES
+                for child in children
+            )
+            thumbnail_names: set[str] = set()
+            if has_other_files:
+                thumbnail_dir = remote.rstrip("/") + "/" + app.state.key.encrypt_text(".thumbnails")
+                thumbnails = store().cached_list(thumbnail_dir)
+                if thumbnails is not None:
+                    if thumbnail_dir not in store()._fresh_lists:
+                        store().start_list_refresh(thumbnail_dir)
+                    thumbnail_names = {
+                        str(item["Name"]) for item in thumbnails if not item.get("IsDir")
+                    }
+                else:
+                    try:
+                        thumbnails = await asyncio.to_thread(store().list_dir, thumbnail_dir)
+                        thumbnail_names = {
+                            str(item["Name"]) for item in thumbnails if not item.get("IsDir")
+                        }
+                    except subprocess.CalledProcessError:
+                        pass
+            for child in children:
                 name = str(child["Name"])
                 if name.startswith("."):
                     continue
                 child_source = remote.rstrip("/") + "/" + name
                 child_path = store().relative(child_source)
-                try:
-                    label = app.state.key.decrypt_text(name)
-                except ValueError:
-                    label = name
+                label = labels.get(name)
                 if child.get("IsDir"):
+                    try:
+                        label = app.state.key.decrypt_text(name)
+                    except ValueError:
+                        label = name
                     if label.startswith('.'):
                         continue
                     result.append({"name": name, "label": label,
                                    "path": child_path, "is_dir": True, "preview_path": None})
                     continue
                 suffix = Path(label).suffix.lower()
-                is_image = suffix in {".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".tif", ".tiff", ".heic"}
+                is_image = suffix in IMAGE_SUFFIXES
                 is_video = suffix in VIDEO_SUFFIXES
                 thumb_name = app.state.key.encrypt_text(label + ".jpg")
-                thumb_dir = app.state.key.encrypt_text(".thumbnails")
-                preview_source = remote.rstrip("/") + "/" + thumb_dir + "/" + thumb_name
-                preview = child_source if is_image else (preview_source if store().is_file(preview_source) else None)
+                preview_dir = remote.rstrip("/") + "/" + app.state.key.encrypt_text(".thumbnails")
+                preview_source = preview_dir + "/" + thumb_name
+                preview = child_source if is_image else (preview_source if thumb_name in thumbnail_names else None)
                 status = {"status": "deferred", "progress": 0}
-                if not is_video:
+                if is_image:
                     state = store().state(child_source)
                     status = {"status": state.status, "progress": state.progress, "error": state.error}
+                elif is_video and store().local_paths(child_source)[1].is_file():
+                    status = {"status": "ready", "progress": 100}
                 preview_status = {"preview_status": "deferred", "preview_progress": 0}
                 if preview is not None:
                     preview_state = store().state(preview)
@@ -282,12 +556,24 @@ def create_app(source_root: str | Path | None) -> FastAPI:
             result.sort(key=lambda item: (not item["is_dir"], str(item["label"]).casefold()))
         except (OSError, subprocess.CalledProcessError, ValueError) as exc:
             raise HTTPException(status_code=403, detail="Directory cannot be read") from exc
-        return {"display_path": "/" + "/".join(display_parts), "entries": result}
+        return {"display_path": "/" + "/".join(display_parts), "entries": result, "stale": stale}
+
+    @app.get("/api/status")
+    async def download_status(path: str = Query(default="")) -> dict[str, object]:
+        current = store()
+        relative = current.relative(current.source(path))
+        prefix = f"{relative.rstrip('/')}/" if relative else ""
+        downloads = {
+            rel: {"status": item.status, "progress": item.progress, "error": item.error}
+            for rel, item in current.downloads.items()
+            if rel.startswith(prefix)
+        }
+        return {"downloads": downloads}
 
     @app.post("/api/open-in-finder")
     async def open_in_finder(path: str = Query(default="")) -> dict[str, bool]:
         remote = store().source(path)
-        if not store().exists_dir(remote):
+        if not await asyncio.to_thread(store().exists_dir, remote):
             raise HTTPException(status_code=404, detail="Directory not found")
         if not has_source_access():
             raise HTTPException(status_code=404, detail="Directory not found")
@@ -303,14 +589,12 @@ def create_app(source_root: str | Path | None) -> FastAPI:
                 start_new_session=True,
             )
         except OSError as exc:
-            raise HTTPException(status_code=500, detail="Не удалось открыть папку в Finder") from exc
+            raise HTTPException(status_code=500, detail="Could not open folder in Finder") from exc
         return {"opened": True}
 
     @app.get("/api/image")
     async def get_image(path: str = Query(...)) -> Response:
         source = store().source(path)
-        if not store().is_file(source):
-            raise HTTPException(status_code=404, detail="Image not found")
         if not has_source_access():
             raise HTTPException(status_code=404, detail="Image not found")
         state = store().state(source)
@@ -324,11 +608,11 @@ def create_app(source_root: str | Path | None) -> FastAPI:
     @app.post("/api/video/jobs")
     async def start_video_job(path: str = Query(...)) -> dict[str, str]:
         source = store().source(path)
-        if not store().is_file(source):
+        cache_path, local = store().local_paths(source)
+        if not local.is_file() and not await asyncio.to_thread(store().is_file, source):
             raise HTTPException(status_code=404, detail="Video not found")
         if not has_source_access():
             raise HTTPException(status_code=404, detail="Video not found")
-        cache_path, local = store().local_paths(source)
         job_file = File.__new__(File)
         job_file.path = cache_path
         job_file.key = app.state.key
@@ -337,6 +621,16 @@ def create_app(source_root: str | Path | None) -> FastAPI:
         job_file._encrypted = True
         job = VideoJob(uuid.uuid4().hex, job_file,
                        mimetypes.guess_type(local.name)[0] or "application/octet-stream")
+        # A previously downloaded and decrypted video is already browser-ready.
+        # Return its playable endpoint immediately instead of scheduling a job
+        # and making the client poll for a result that is already available.
+        if local.is_file():
+            job.video_path = local
+            job.progress = 100
+            job.status = "ready"
+            video_jobs[job.id] = job
+            schedule_video_cleanup(job)
+            return {"job_id": job.id, "video_url": f"/api/video/jobs/{job.id}/file"}
         video_jobs[job.id] = job
         asyncio.create_task(_prepare_video(job, video_jobs, video_expiry_tasks, store(), source))
         return {"job_id": job.id}
@@ -364,6 +658,20 @@ def create_app(source_root: str | Path | None) -> FastAPI:
         return INDEX_HTML
 
     return app
+
+
+def cache_directory(app: FastAPI) -> Path:
+    base = Path.home() / f".cache/{SERVICE}" / app.state.source_type
+    safe_name = str(app.state.source_path).replace(":", "_").strip("/_")
+    return base / safe_name / app.state.key.encrypt_text(app.state.password)
+
+
+def _is_relative_to(path: Path, parent: Path) -> bool:
+    try:
+        path.relative_to(parent)
+        return True
+    except ValueError:
+        return False
 
 
 async def _prepare_video(job: VideoJob, jobs: dict[str, VideoJob], expiry_tasks: dict[str, asyncio.Task[None]],

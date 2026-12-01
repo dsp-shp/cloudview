@@ -1,5 +1,6 @@
 """Utilities"""
 
+import logging
 import typing as t
 from contextlib import contextmanager
 from pathlib import Path
@@ -7,13 +8,15 @@ from tempfile import NamedTemporaryFile
 
 import ffmpeg
 
+logger = logging.getLogger(__name__)
+
 
 @contextmanager
 def create_thumbnail(
     source: Path,
     cols: int = 4,
     rows: int = 4,
-    width: int = 720,
+    width: int = 320,
     exclude_seconds: int = 5
 ) -> t.Generator[Path]:
     """Generate thumbnail

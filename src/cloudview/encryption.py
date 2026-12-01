@@ -1,4 +1,4 @@
-"""Deterministic, authenticated filename encryption for Cloudview."""
+"""Deterministic, authenticated filename service encryption."""
 
 from __future__ import annotations
 
@@ -11,8 +11,9 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM, AESSIV
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-_KDF_SALT = b"cloudview/name-key/v1"
-_AAD = [b"cloudview/filename/v1"]
+_ENCRYPTION_SECRET = os.getenv('CLOUDVIEW_SECRET', 'cloudview')
+_KDF_SALT = f"{_ENCRYPTION_SECRET}/name-key/v1".encode()
+_AAD = [f"{_ENCRYPTION_SECRET}/filename/v1".encode()]
 _SCRYPT_N = 1 << 15
 _SCRYPT_R = 8
 _SCRYPT_P = 1
@@ -23,7 +24,7 @@ _CONTENT_NONCE_BYTES = 12
 _CONTENT_HEADER_BYTES = (
     len(_CONTENT_MAGIC) + _CONTENT_SALT_BYTES + _CONTENT_NONCE_BYTES
 )
-_CONTENT_INFO = b"cloudview/file-content/v1"
+_CONTENT_INFO = f"{_ENCRYPTION_SECRET}/file-content/v1".encode()
 
 
 class Key:
@@ -59,7 +60,7 @@ class Key:
         return token
 
     def decrypt_text(self, token: str) -> str:
-        """Authenticate and decrypt a Cloudview filename token."""
+        """Authenticate and decrypt a service filename token."""
         if not isinstance(token, str):
             raise TypeError("encrypted name must be str")
         try:

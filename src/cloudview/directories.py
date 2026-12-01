@@ -1,13 +1,16 @@
-"""Directory descriptors for Cloudview's encrypted naming scheme."""
+"""Directory descriptors for encrypted naming scheme."""
 
 from __future__ import annotations
 
+import logging
 import os
 import shutil
 from pathlib import Path
 
 from cloudview.encryption import Key
 from cloudview.files import _try_decrypt_name, process_file
+
+logger = logging.getLogger(__name__)
 
 
 class Directory:
