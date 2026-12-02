@@ -20,7 +20,7 @@ import urllib.error
 import urllib.request
 import uuid
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Query, Request
@@ -45,6 +45,12 @@ class Download:
     progress: int = 0
     task: asyncio.Task[None] | None = None
     error: str | None = None
+    cancel_event: threading.Event = field(default_factory=threading.Event)
+    process: subprocess.Popen[str] | None = None
+
+
+class DownloadCancelled(Exception):
+    """Raised when a download is no longer needed by the active directory."""
 
 
 @dataclass
@@ -77,6 +83,7 @@ class RemoteStore:
         self._fresh_lists: set[str] = set()
         self._refreshing_lists: set[str] = set()
         self._last_list_refresh: dict[str, float] = {}
+        self._active_directory: str | None = None
 
     def source(self, relative: str) -> str:
         if relative.startswith("/"):
@@ -135,6 +142,9 @@ class RemoteStore:
             text=True,
             bufsize=1,
         )
+        item.process = process
+        if item.cancel_event.is_set() and process.poll() is None:
+            process.terminate()
         error_lines: list[str] = []
         assert process.stderr is not None
 
@@ -152,6 +162,9 @@ class RemoteStore:
         stats_url = f"http://127.0.0.1:{rc_port}/core/stats"
         last_logged_progress = -5
         while process.poll() is None:
+            if item.cancel_event.is_set():
+                process.terminate()
+                break
             request = urllib.request.Request(
                 stats_url,
                 data=b"{}",
@@ -180,8 +193,13 @@ class RemoteStore:
                     last_logged_progress = item.progress
             time.sleep(0.25)
         return_code = process.wait()
+        item.process = None
         output_thread.join(timeout=1)
         elapsed = time.monotonic() - started
+        if item.cancel_event.is_set():
+            destination.unlink(missing_ok=True)
+            logger.info("Cancelled obsolete rclone download after %.3fs: %s", elapsed, shlex.join(display_command))
+            raise DownloadCancelled(source)
         if return_code:
             stderr = "\n".join(error_lines)
             logger.error(
@@ -342,19 +360,53 @@ class RemoteStore:
             return Download("ready", 100)
         rel = self.relative(source)
         item = self.downloads.get(rel)
+        if item is not None and item.status == "cancelled" and item.task and item.task.done():
+            self.downloads.pop(rel, None)
+            item = None
         if item is None:
             item = Download()
             self.downloads[rel] = item
             item.task = asyncio.create_task(self._download(source, cache_path, workspace_path, item))
         return item
 
+    def activate_directory(self, source: str) -> None:
+        relative = self.relative(source)
+        if relative == self._active_directory:
+            return
+        self._active_directory = relative
+        for rel, item in list(self.downloads.items()):
+            if rel.rpartition("/")[0] == relative:
+                continue
+            if item.status in {"ready", "failed", "cancelled"}:
+                continue
+            item.status = "cancelled"
+            item.cancel_event.set()
+            process = item.process
+            if process is not None and process.poll() is None:
+                process.terminate()
+            logger.info("Cancelling download outside active directory %s: %s", relative, rel)
+
+    def peek_state(self, source: str) -> Download:
+        """Return the known download state without starting a download."""
+        if self.local_paths(source)[1].is_file():
+            return Download("ready", 100)
+        return self.downloads.get(self.relative(source), Download("deferred"))
+
     async def _download(self, source: str, cached: Path, local: Path, item: Download) -> None:
         try:
+            if item.cancel_event.is_set():
+                raise DownloadCancelled(source)
             item.status = "downloading"
             cached.parent.mkdir(parents=True, exist_ok=True)
             local.parent.mkdir(parents=True, exist_ok=True)
+            downloaded_here = False
             if not cached.is_file():
                 await asyncio.to_thread(self._copy_to, source, cached, item)
+                downloaded_here = True
+            if item.cancel_event.is_set():
+                if downloaded_here:
+                    cached.unlink(missing_ok=True)
+                raise DownloadCancelled(source)
             item.progress = 100
             item.status = "decrypting"
             file = process_file(cached, self.key)
@@ -365,6 +417,13 @@ class RemoteStore:
                 await asyncio.to_thread(shutil.copyfile, cached, local)
             item.status = "ready"
             item.progress = 100
+        except DownloadCancelled:
+            item.status = "cancelled"
+            if self.downloads.get(self.relative(source)) is item:
+                self.downloads.pop(self.relative(source), None)
+        except asyncio.CancelledError:
+            item.status = "cancelled"
+            raise
         except Exception as exc:
             logger.exception("Could not download/decrypt remote object %s", source)
             item.status = "failed"
@@ -465,6 +524,7 @@ def create_app(
         if not has_source_access():
             return {"display_path": "/", "entries": [], "inaccessible": True}
         remote = store().source(path)
+        store().activate_directory(remote)
         cached_children = store().cached_list(remote)
         if cached_children is not None:
             if not cached or remote not in store()._fresh_lists:
@@ -538,13 +598,13 @@ def create_app(
                 preview = child_source if is_image else (preview_source if thumb_name in thumbnail_names else None)
                 status = {"status": "deferred", "progress": 0}
                 if is_image:
-                    state = store().state(child_source)
+                    state = store().peek_state(child_source)
                     status = {"status": state.status, "progress": state.progress, "error": state.error}
                 elif is_video and store().local_paths(child_source)[1].is_file():
                     status = {"status": "ready", "progress": 100}
                 preview_status = {"preview_status": "deferred", "preview_progress": 0}
                 if preview is not None:
-                    preview_state = store().state(preview)
+                    preview_state = store().peek_state(preview)
                     preview_status = {"preview_status": preview_state.status,
                                       "preview_progress": preview_state.progress,
                                       "preview_error": preview_state.error}

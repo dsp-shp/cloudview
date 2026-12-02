@@ -24,6 +24,9 @@
     .card { min-width: 0; overflow: hidden; background: Canvas; }
     .card button { border: 0; color: inherit; }
     .entry { display: block; width: 100%; aspect-ratio: 1; padding: 0; border: 0; text-align: center; background: Canvas; }
+    .entry-label { display: block; overflow: hidden; padding: .5rem; text-overflow: ellipsis; white-space: nowrap; }
+    .folder-entry { aspect-ratio: auto; }
+    .folder-entry .preview { height: auto; aspect-ratio: 1; }
     .entry:hover { background: color-mix(in srgb, CanvasText 5%, Canvas); }
     .preview { display: grid; width: 100%; height: 100%; place-items: center; overflow: hidden; background: Canvas; }
     .preview img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: center; }
@@ -35,6 +38,8 @@
     #error { color: #d44; }
     .fullscreen { position: fixed; z-index: 10; inset: 0; display: grid; place-items: center; padding: 3rem 1rem 1rem; background: rgb(0 0 0 / 94%); }
     .fullscreen > img { display: block; width: auto; height: auto; max-width: calc(100vw - 2rem); max-height: calc(100vh - 4rem); max-height: calc(100dvh - 4rem); object-fit: contain; }
+    .fullscreen-image { position: relative; display: grid; max-width: calc(100vw - 2rem); max-height: calc(100dvh - 4rem); place-items: center; }
+    .fullscreen-image > img { display: block; width: auto; height: auto; max-width: calc(100vw - 2rem); max-height: calc(100vh - 4rem); max-height: calc(100dvh - 4rem); object-fit: contain; }
     .video-stage { position: relative; display: grid; width: 100%; height: calc(100vh - 4rem); height: calc(100dvh - 4rem); max-height: calc(100vh - 4rem); place-items: center; object-fit: contain; }
     .video-stage img, .video-stage video { display: block; width: 100%; height: 100%; max-height: calc(100vh - 4rem); max-height: calc(100dvh - 4rem); object-fit: contain; }
     .play { position: absolute; top: 50%; left: 50%; display: grid; width: 6rem; height: 6rem; transform: translate(-50%, -50%); place-items: center; border: 0; border-radius: 50%; color: white; background: rgb(0 0 0 / 55%); font-size: 2rem; }
@@ -135,7 +140,6 @@
         setVideoUrl("");
         setVideoLoading(false);
         setVideoProgress(0);
-        if (entry.is_video) loadVideo(entry);
       }
 
       function closePreview() {
@@ -404,12 +408,19 @@
             const previewReady = entry.preview_status
               ? entry.preview_status === "ready"
               : entry.status === "ready";
-            const preview = entry.preview_path && previewReady
+            const preview = entry.preview_path
               ? h("img", {
                   src: previewUrl,
                   alt: entry.label,
                   loading: "lazy",
-                  onError: event => retryPreview(event, previewUrl),
+                  onError: event => {
+                    const statusKey = entry.is_image ? "status" : "preview_status";
+                    const progressKey = entry.is_image ? "progress" : "preview_progress";
+                    setEntries(current => current.map(item => item.path === entry.path
+                      ? { ...item, [statusKey]: "downloading", [progressKey]: item[progressKey] || 0 }
+                      : item));
+                    retryPreview(event, previewUrl);
+                  },
                 })
               : h("span", { class: "placeholder", "aria-hidden": "true" }, entry.is_dir ? "📁" : isVideo ? "🎬" : "📄");
             const active = status => ["queued", "downloading", "decrypting"].includes(status);
@@ -425,15 +436,15 @@
                     entry.status === "queued" || entry.preview_status === "queued" ? "Waiting to download…" : `Downloading… ${progress || 0}%`));
             return h("li", { class: "card", key: entry.path }, entry.is_dir || entry.preview_path || entry.is_video
               ? h("button", {
-                  class: "entry",
+                  class: entry.is_dir ? "entry folder-entry" : "entry",
                   type: "button",
-                  title: entry.name,
+                  title: entry.is_dir ? entry.label : entry.name,
                   "aria-label": entry.is_dir ? `Open folder: ${entry.label}` : `Open preview: ${entry.label}`,
                   onClick: () => {
                     if (entry.is_dir) navigate(entry.path);
                     else openEntry(entry);
                   },
-                }, contents)
+                }, contents, entry.is_dir && h("span", { class: "entry-label" }, entry.label))
               : h("div", { class: "entry", title: entry.name }, contents));
               })),
             ),
@@ -499,16 +510,26 @@
             : fullscreenStatus === "failed"
               ? h("div", { class: "download-state", role: "alert" },
                   openedImage.preview_error || openedImage.error || "Could not load preview")
-            : fullscreenStatus && fullscreenStatus !== "ready"
-              ? h("div", { class: "download-state", role: "status" },
-                  h("span", { class: "spinner", "aria-hidden": "true" }),
-                  openedImage.preview_status === "decrypting" ? "Decrypting preview…" :
-                    `Loading preview… ${openedImage.preview_progress ?? openedImage.progress ?? 0}%`)
-              : h("img", {
-                  src: `/api/image?path=${encodeURIComponent(openedImage.preview_path)}`,
-                  alt: openedImage.label,
-                  onError: event => retryPreview(event, `/api/image?path=${encodeURIComponent(openedImage.preview_path)}`),
-                }),
+              : h("div", { class: "fullscreen-image" },
+                  h("img", {
+                    src: `/api/image?path=${encodeURIComponent(openedImage.preview_path)}`,
+                    alt: openedImage.label,
+                    onError: event => {
+                      const statusKey = "preview_status";
+                      setEntries(current => current.map(item => item.path === openedImage.path
+                        ? { ...item, [statusKey]: "downloading" }
+                        : item));
+                      setOpenedImage(current => current?.path === openedImage.path
+                        ? { ...current, [statusKey]: "downloading" }
+                        : current);
+                      retryPreview(event, `/api/image?path=${encodeURIComponent(openedImage.preview_path)}`);
+                    },
+                  }),
+                  fullscreenStatus && fullscreenStatus !== "ready" && h("div", { class: "download-state", role: "status" },
+                    h("span", { class: "spinner", "aria-hidden": "true" }),
+                    openedImage.preview_status === "decrypting" ? "Decrypting preview…" :
+                      `Loading preview… ${openedImage.preview_progress ?? openedImage.progress ?? 0}%`),
+                ),
         ),
       );
     }

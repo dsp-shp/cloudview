@@ -7,6 +7,8 @@ import os
 import shutil
 from pathlib import Path
 
+from tqdm import tqdm
+
 from cloudview.encryption import Key
 from cloudview.files import _try_decrypt_name, process_file
 
@@ -48,7 +50,9 @@ class Directory:
         target_root = self.encrypted_path
         target_root.mkdir()
         try:
-            _encrypt_tree(self.path, target_root, self.key)
+            total = sum(1 for _ in self.path.rglob("*"))
+            with tqdm(total=total, desc="Encrypting", unit="item") as progress:
+                _encrypt_tree(self.path, target_root, self.key, progress)
         except Exception:
             shutil.rmtree(target_root, ignore_errors=True)
             raise
@@ -77,20 +81,25 @@ class EncryptedDirectory(Directory):
         target_root = self.decrypted_path
         target_root.mkdir()
         try:
-            _decrypt_tree(self.path, target_root, self.key)
+            total = sum(1 for _ in self.path.rglob("*"))
+            with tqdm(total=total, desc="Decrypting", unit="item") as progress:
+                _decrypt_tree(self.path, target_root, self.key, progress)
         except Exception:
             shutil.rmtree(target_root, ignore_errors=True)
             raise
         return Directory(target_root, self.key)
 
 
-def _encrypt_tree(source: Path, target: Path, key: Key) -> None:
+def _encrypt_tree(source: Path, target: Path, key: Key, progress: tqdm) -> None:
     for child in source.iterdir():
+        progress.update(1)
         if child.is_symlink():
             raise ValueError(f"Symbolic links are not supported: {child}")
         if child.name.startswith('.'): 
             # Ignore all hidden objects and also thumbnails as
             # OtherFile.encrypt_content generates encrypted thumbnails itself
+            if child.is_dir():
+                progress.update(sum(1 for _ in child.rglob("*")))
             continue
         if child.is_dir():
             directory = process_directory(child, key)
@@ -98,7 +107,7 @@ def _encrypt_tree(source: Path, target: Path, key: Key) -> None:
                 raise ValueError(f"Directory is already encrypted: {child}")
             target_child = target / directory.encrypted_path.name
             target_child.mkdir()
-            _encrypt_tree(child, target_child, key)
+            _encrypt_tree(child, target_child, key, progress)
             continue
 
         file = process_file(child, key)
@@ -109,15 +118,16 @@ def _encrypt_tree(source: Path, target: Path, key: Key) -> None:
         file.encrypt_content()
 
 
-def _decrypt_tree(source: Path, target: Path, key: Key) -> None:
+def _decrypt_tree(source: Path, target: Path, key: Key, progress: tqdm) -> None:
     for child in source.iterdir():
+        progress.update(1)
         if child.is_symlink():
             raise ValueError(f"Symbolic links are not supported: {child}")
         if child.is_dir():
             directory = process_directory(child, key)
             target_child = target / directory.decrypted_path.name
             target_child.mkdir()
-            _decrypt_tree(child, target_child, key)
+            _decrypt_tree(child, target_child, key, progress)
             continue
 
         file = process_file(child, key)
