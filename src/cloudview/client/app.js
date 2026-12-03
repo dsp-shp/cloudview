@@ -738,8 +738,10 @@ function App() {
       h("div", { id: "logout"},
         h("button", {
           type: "button",
+          "aria-label": "Log out",
+          title: "Log out",
           onClick: logout
-        }, "LOGOUT")
+        }, "⏼")
       )
     ),
     openedImage && h("div", {

@@ -422,31 +422,29 @@
     }
 
     #logout {
-        box-sizing: border-box;
         display: none;
-        flex: 0 0 auto;
-        flex-direction: row;
-        justify-content: center;
-        width: 100%;
-        aspect-ratio: auto;
-        align-items: center;
-        padding: 1rem 1.5rem 1.5rem 1.5rem;
-        text-align: left;
+        position: fixed;
+        z-index: 5;
+        right: max(0rem, env(safe-area-inset-right));
+        bottom: max(0rem, env(safe-area-inset-bottom));
+        padding: 1.5rem;
+        width: 4rem;
+        height: 4rem;
     }
 
     #logout button {
         width: 100%;
-        padding: 0.5rem 0;
-        background: transparent;
-        border: 0px solid color-mix(in srgb, CanvasText 12%, Canvas);
-        border-radius: 2rem;
-        text-align: center;
-        outline: none;
-        font-size: 24px;
-        letter-spacing: 2px;
-        font-weight: 1000;
-        background: rgb(255 255 255 / 10%);
-        color: #dddddd;
+        height: 100%;
+        display: grid;
+        place-items: center;
+        padding: 0;
+        border: 1px #444444 solid;
+        border-radius: 50%;
+        background: #000000;
+        color: #bbbbbb; /* #ff3b30; */
+        font-size: 1.8rem;
+        font-weight: 700;
+        box-shadow: 0rem 0rem 4rem 0rem rgba(0, 0, 0, 0.9);
     }
 
     @media (max-width: 520px) {
@@ -459,13 +457,13 @@
         }
 
         #logout {
-            display: flex;
+            display: block;
         }
     }
 
     @media (max-height: 520px) and (pointer: coarse) {
         #logout {
-            display: flex;
+            display: block;
         }
     }
 
