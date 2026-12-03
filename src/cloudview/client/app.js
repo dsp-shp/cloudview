@@ -208,6 +208,7 @@ function App() {
     videoController.current = null;
     if (window.history.state?.serviceRoute) window.history.back();
     else navigate(parentPath(path));
+    setSelectedPath(null);
     setVideoUrl("");
     setVideoLoading(false);
   }
@@ -270,6 +271,7 @@ function App() {
       videoController.current = null;
       setRoute(readRoute());
       setOpenedImage(null);
+      setSelectedPath(null);
       setVideoUrl("");
       setVideoProgress(0);
       setVideoLoading(false);

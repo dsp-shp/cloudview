@@ -463,6 +463,12 @@
         }
     }
 
+    @media (max-height: 520px) and (pointer: coarse) {
+        #logout {
+            display: flex;
+        }
+    }
+
     @keyframes shake {
         0%, 100% { transform: translateX(0); }
         20%, 60% { transform: translateX(-8px); }
