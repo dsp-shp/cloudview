@@ -3,7 +3,7 @@ function queryPath(path) {
 }
 
 export function session() {
-  return fetch("/api/session");
+  return fetch("/api/session", { cache: "no-store" });
 }
 
 export function health(signal) {

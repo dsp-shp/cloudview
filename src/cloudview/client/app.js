@@ -6,6 +6,7 @@ import * as api from "./api.js";
 function App() {
   const [route, setRoute] = useState(readRoute());
   const [entries, setEntries] = useState([]);
+  const [selectedPath, setSelectedPath] = useState(null);
   const [listStale, setListStale] = useState(false);
   const [location, setLocation] = useState("/");
   const [error, setError] = useState("");
@@ -21,8 +22,13 @@ function App() {
   const [unlockSuccess, setUnlockSuccess] = useState("");
   const [shake, setShake] = useState(false);
   const videoController = useRef(null);
+  const logoutInProgressRef = useRef(false);
+  const sessionChannelRef = useRef(null);
+  const lockSessionRef = useRef(null);
   const selectedEntryRef = useRef(null);
   const directoryPathRef = useRef(null);
+  const initialRoutePendingRef = useRef(true);
+  const typeSearchRef = useRef({ text: "", time: 0 });
   const path = route.path;
   const fullscreenStatus = openedImage?.preview_path
     ? openedImage.preview_status : openedImage?.status;
@@ -77,12 +83,51 @@ function App() {
     return () => { cancelled = true; };
   }, []);
 
+  useEffect(() => {
+    if (!("BroadcastChannel" in window)) return;
+    const channel = new BroadcastChannel("service-session");
+    sessionChannelRef.current = channel;
+    channel.onmessage = event => {
+      if (event.data?.type === "logout") lockSessionRef.current?.();
+    };
+    return () => {
+      channel.close();
+      if (sessionChannelRef.current === channel) sessionChannelRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!unlocked) return;
+    let active = true;
+    let checking = false;
+    const checkSession = async () => {
+      if (checking) return;
+      checking = true;
+      try {
+        const response = await api.session();
+        const session = await response.json();
+        if (active && response.ok && !session.unlocked) lockSessionRef.current?.();
+      } catch (_) {
+        // Keep the current view during brief network interruptions.
+      } finally {
+        checking = false;
+      }
+    };
+    const timer = window.setInterval(checkSession, 1000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [unlocked]);
+
   function navigate(nextPath, replace = false) {
+    typeSearchRef.current = { text: "", time: 0 };
     videoController.current?.abort();
     videoController.current = null;
     if (replace) window.history.replaceState({ serviceRoute: true }, "", routeUrl(nextPath));
     else window.history.pushState({ serviceRoute: true }, "", routeUrl(nextPath));
     setRoute({ path: nextPath });
+    setSelectedPath(null);
     setOpenedImage(null);
     setVideoUrl("");
     setVideoLoading(false);
@@ -90,12 +135,14 @@ function App() {
   }
 
   function openEntry(entry, replace = false) {
+    typeSearchRef.current = { text: "", time: 0 };
     videoController.current?.abort();
     videoController.current = null;
     if (replace) window.history.replaceState({ serviceRoute: true }, "", routeUrl(entry.path));
     else window.history.pushState({ serviceRoute: true }, "", routeUrl(entry.path));
     selectedEntryRef.current = entry;
     setRoute({ path: entry.path });
+    setSelectedPath(entry.path);
     setOpenedImage(entry);
     setVideoUrl("");
     setVideoLoading(false);
@@ -109,6 +156,49 @@ function App() {
     else navigate(parentPath(path));
     setVideoUrl("");
     setVideoLoading(false);
+  }
+
+  function lockSession() {
+    videoController.current?.abort();
+    videoController.current = null;
+    logoutInProgressRef.current = false;
+    selectedEntryRef.current = null;
+    directoryPathRef.current = null;
+    window.history.replaceState({ serviceRoute: true }, "", routeUrl(""));
+    setRoute({ path: "" });
+    setUnlocked(false);
+    setPassword("");
+    setUnlockError("");
+    setUnlockSuccess("");
+    setUnlocking(false);
+    setEntries([]);
+    setSelectedPath(null);
+    setListStale(false);
+    setLocation("/");
+    setOpenedImage(null);
+    setVideoUrl("");
+    setVideoLoading(false);
+    setVideoProgress(0);
+    setError("");
+  }
+  lockSessionRef.current = lockSession;
+
+  async function logout() {
+    if (logoutInProgressRef.current) return;
+    logoutInProgressRef.current = true;
+    videoController.current?.abort();
+    videoController.current = null;
+    try {
+      const response = await fetch("/logout", { method: "POST" });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || "Could not log out");
+      if (data.event === "logout") sessionChannelRef.current?.postMessage({ type: "logout" });
+      lockSession();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      logoutInProgressRef.current = false;
+    }
   }
 
   useEffect(() => {
@@ -127,6 +217,11 @@ function App() {
 
   useEffect(() => {
     const onKeyDown = event => {
+      if (unlocked && event.ctrlKey && event.key.toLowerCase() === "c") {
+        event.preventDefault();
+        logout();
+        return;
+      }
       if (event.metaKey && event.shiftKey && event.key.toLowerCase() === "o") {
         event.preventDefault();
         if (unlocked) openInFinder();
@@ -147,14 +242,86 @@ function App() {
           const next = media[(index + offset + media.length) % media.length];
           openEntry(next, true);
         }
-      } else if (event.key === "Escape" && path) {
-        event.preventDefault();
-        navigate(parentPath(path));
+      } else if (unlocked && !["INPUT", "TEXTAREA", "SELECT"].includes(event.target?.tagName)) {
+        const nodes = [...document.querySelectorAll("[data-entry-path]")];
+        const selectedIndex = nodes.findIndex(node => node.dataset.entryPath === selectedPath);
+        const selectNode = node => {
+          if (!node) return;
+          setSelectedPath(node.dataset.entryPath);
+          node.scrollIntoView({ block: "nearest", inline: "nearest" });
+        };
+
+        if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.key)) {
+          if (!nodes.length) return;
+          typeSearchRef.current = { text: "", time: 0 };
+          event.preventDefault();
+          if (selectedIndex < 0) {
+            selectNode(nodes[0]);
+            return;
+          }
+          const current = nodes[selectedIndex];
+          const list = current.closest("ul");
+          const isGrid = list && !list.classList.contains("folder-list")
+            && getComputedStyle(list).display === "grid";
+          const horizontal = event.key === "ArrowLeft" || event.key === "ArrowRight";
+          if (horizontal && !isGrid) return;
+          const currentRect = current.getBoundingClientRect();
+          const currentX = currentRect.left + currentRect.width / 2;
+          const currentY = currentRect.top + currentRect.height / 2;
+          const direction = {
+            ArrowUp: [0, -1], ArrowDown: [0, 1],
+            ArrowLeft: [-1, 0], ArrowRight: [1, 0],
+          }[event.key];
+          const candidates = nodes.map((node, index) => {
+            if (index === selectedIndex) return null;
+            const rect = node.getBoundingClientRect();
+            const dx = rect.left + rect.width / 2 - currentX;
+            const dy = rect.top + rect.height / 2 - currentY;
+            const primary = horizontal ? dx * direction[0] : dy * direction[1];
+            if (primary <= 0) return null;
+            const secondary = horizontal ? Math.abs(dy) : Math.abs(dx);
+            return { node, index, score: secondary * 1000 + primary };
+          }).filter(Boolean).sort((a, b) => a.score - b.score);
+          const fallbackIndex = selectedIndex + (event.key === "ArrowRight" ? 1 : -1);
+          selectNode(candidates[0]?.node || (horizontal && isGrid ? nodes[fallbackIndex] : null));
+        } else if (event.key === "Enter") {
+          const entry = entries.find(item => item.path === selectedPath);
+          if (!entry) return;
+          typeSearchRef.current = { text: "", time: 0 };
+          event.preventDefault();
+          if (event.metaKey || event.ctrlKey) {
+            window.open(routeUrl(entry.path), "_blank", "noopener,noreferrer");
+          } else if (entry.is_dir) navigate(entry.path);
+          else openEntry(entry);
+        } else if (/^[a-z]$/i.test(event.key) && !event.altKey && !event.ctrlKey && !event.metaKey) {
+          const letter = event.key.toLocaleLowerCase();
+          const now = Date.now();
+          const previous = typeSearchRef.current;
+          let query = now - previous.time <= 1000 ? previous.text + letter : letter;
+          const findMatch = value => nodes.find(node =>
+            (node.dataset.entryLabel || "").trim().toLocaleLowerCase().startsWith(value));
+          let match = findMatch(query);
+          if (!match && query.length > 1) {
+            query = letter;
+            match = findMatch(query);
+          }
+          typeSearchRef.current = { text: query, time: now };
+          if (!match) return;
+          event.preventDefault();
+          selectNode(match);
+        } else if (event.key === "Escape" && selectedPath) {
+          event.preventDefault();
+          typeSearchRef.current = { text: "", time: 0 };
+          setSelectedPath(null);
+        } else if (event.key === "Escape" && path) {
+          event.preventDefault();
+          navigate(parentPath(path));
+        }
       }
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [openedImage, entries, path, unlocked]);
+  }, [openedImage, entries, path, selectedPath, unlocked]);
 
   async function loadVideo(entry) {
     const controller = new AbortController();
@@ -208,6 +375,24 @@ function App() {
       return;
     }
     let cancelled = false;
+    const resolveInitialFile = initialRoutePendingRef.current;
+    initialRoutePendingRef.current = false;
+    const findInParent = async () => {
+      if (!path) return null;
+      const parent = parentPath(path);
+      let response = await api.listDirectory(parent, { cached: true });
+      let data = await response.json();
+      let selected = data.entries?.find(entry => entry.path === path);
+      while (response.ok && data.loading && data.entries.length === 0 && !cancelled) {
+        await new Promise(resolve => window.setTimeout(resolve, 500));
+        response = await api.listDirectory(parent, { cached: true });
+        data = await response.json();
+        selected = data.entries?.find(entry => entry.path === path);
+      }
+      if (cancelled || !response.ok || data.inaccessible) return null;
+      if (selected && !selected.is_dir) return { type: "file", data, selected };
+      return null;
+    };
     setError("");
     setOpenedImage(null);
     setEntries([]);
@@ -215,19 +400,22 @@ function App() {
     api.listDirectory(path)
       .then(async response => {
         const data = await response.json();
-        if (!response.ok) throw new Error(data.detail || "Could not read directory");
+        if (!response.ok) {
+          const file = await findInParent();
+          if (file) return file;
+          throw new Error(data.detail || "Could not read directory");
+        }
+        if (resolveInitialFile) {
+          const file = await findInParent();
+          if (file) return file;
+        }
         return { type: "directory", data };
       })
       .catch(async error => {
         if (!path) throw error;
-        const parent = parentPath(path);
-        const response = await api.listDirectory(parent);
-        const data = await response.json();
-        if (!response.ok) throw error;
-        if (data.inaccessible) return { type: "directory", data };
-        const selected = data.entries.find(entry => entry.path === path && !entry.is_dir);
-        if (!selected) throw error;
-        return { type: "file", data, selected };
+        const file = await findInParent();
+        if (file) return file;
+        throw error;
       })
       .then(result => {
         if (cancelled) return;
@@ -264,9 +452,35 @@ function App() {
       try {
         if (listStale || hasDeferredPreviews) {
           const response = await api.listDirectory(listPath, { cached: true });
-          if (!response.ok) return;
           const data = await response.json();
           if (cancelled) return;
+          if (!response.ok) {
+            if (path) {
+              const parent = parentPath(path);
+              let parentResponse = await api.listDirectory(parent, { cached: true });
+              let parentData = await parentResponse.json();
+              while (parentResponse.ok && parentData.loading && !cancelled) {
+                await new Promise(resolve => window.setTimeout(resolve, 500));
+                parentResponse = await api.listDirectory(parent, { cached: true });
+                parentData = await parentResponse.json();
+              }
+              if (cancelled) return;
+              if (parentResponse.ok) {
+                const selected = parentData.entries.find(entry => entry.path === path && !entry.is_dir);
+                if (selected) {
+                  directoryPathRef.current = parent;
+                  setLocation(parentData.display_path);
+                  setEntries(parentData.entries);
+                  setListStale(Boolean(parentData.stale));
+                  setOpenedImage(selected);
+                  return;
+                }
+              }
+            }
+            setError(data.detail || "Could not read directory");
+            setListStale(false);
+            return;
+          }
           setEntries(data.entries);
           setLocation(data.display_path);
           setListStale(Boolean(data.stale));
@@ -343,8 +557,6 @@ function App() {
 
   if (!unlocked) return h("main", { class: "login" },
     h("form", { onSubmit: submitPassword },
-      // h("h1", null, "Cloudview"),
-      // h("label", { for: "password" }, "Enter your password"),
       h("input", {
         id: "password",
         className: shake ? "shake-error" : "",
@@ -379,12 +591,18 @@ function App() {
     ),
   );
 
-  return h("main", null,
+  return h("main", {
+    onClick: event => {
+      if (!event.target.closest?.("[data-entry-path]")) setSelectedPath(null);
+    }
+  },
     !openedImage && h("section", null,
       h("div", { id: "location" }, location),
       h("div", { id: "error", role: "alert" }, error),
-      h("div", { id: "entries" }, groups.map(group =>
-        h("section", { class: "entry-group", key: group.title },
+      h("div", { id: "entries" },
+        listStale && entries.length === 0 && h("p", { role: "status" }, "Loading directory…"),
+        groups.map(group =>
+          h("section", { class: "entry-group", key: group.title },
           h("h2", { class: "group-title" }, `${group.title} · ${group.entries.length}`),
           h("ul", { class: group.title === "Folders" ? "entry-grid folder-list" : "entry-grid" }, group.entries.map(entry => {
             const isVideo = entry.is_video;
@@ -420,21 +638,38 @@ function App() {
                 failed ? "Download failed" :
                   entry.status === "decrypting" || entry.preview_status === "decrypting" ? "Decrypting…" :
                     entry.status === "queued" || entry.preview_status === "queued" ? "Waiting to download…" : `Downloading… ${progress || 0}%`));
-            return h("li", { class: "card", key: entry.path }, entry.is_dir || entry.preview_path || entry.is_video
-              ? h("button", {
-                class: entry.is_dir ? "entry folder-entry" : "entry",
-                type: "button",
+            const selected = selectedPath === entry.path;
+            return h("li", { class: "card", key: entry.path },
+              h("a", {
+                class: `${entry.is_dir ? "entry folder-entry" : "entry"}${selected ? " selected" : ""}`,
+                href: routeUrl(entry.path),
                 title: entry.is_dir ? entry.label : entry.name,
-                "aria-label": entry.is_dir ? `Open folder: ${entry.label}` : `Open preview: ${entry.label}`,
-                onClick: () => {
+                "aria-label": `${selected ? "Selected" : "Select"} ${entry.is_dir ? "folder" : "file"}: ${entry.label}`,
+                "aria-pressed": selected,
+                "data-entry-path": entry.path,
+                "data-entry-label": entry.label,
+                onClick: event => {
+                  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                  event.preventDefault();
+                  typeSearchRef.current = { text: "", time: 0 };
+                  setSelectedPath(current => current === entry.path ? null : entry.path);
+                },
+                onContextMenu: () => {
+                  typeSearchRef.current = { text: "", time: 0 };
+                  setSelectedPath(entry.path);
+                },
+                onDblClick: event => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  setSelectedPath(entry.path);
                   if (entry.is_dir) navigate(entry.path);
                   else openEntry(entry);
                 },
-              }, contents, entry.is_dir && h("span", { class: "entry-label" }, entry.label))
-              : h("div", { class: "entry", title: entry.name }, contents));
+              }, contents, entry.is_dir && h("span", { class: "entry-label" }, entry.label)));
           })),
+          ),
         ),
-      )),
+      ),
     ),
     openedImage && h("div", {
       class: "fullscreen",
@@ -472,11 +707,13 @@ function App() {
                   ? h("span", { class: "download-state", role: "status" },
                     h("span", { class: "spinner", "aria-hidden": "true" }), "Loading preview…")
                   : h("span", { class: "placeholder", "aria-hidden": "true" }, "🎬"),
-            h("button", {
+            videoLoading && h("span", { class: "download-state", role: "status" },
+              h("span", { class: "spinner", "aria-hidden": "true" }), `Loading video… ${videoProgress}%`),
+            !videoLoading && (!openedImage.preview_path ||
+              ["ready", "failed"].includes(openedImage.preview_status)) && h("button", {
               class: "play",
               type: "button",
-              disabled: videoLoading,
-              "aria-label": videoLoading ? "Loading video" : "Play video",
+              "aria-label": "Play video",
               onClick: () => loadVideo(openedImage),
             },
               h("svg", { class: "progress-ring", viewBox: "0 0 100 100", "aria-hidden": "true" },
@@ -489,14 +726,15 @@ function App() {
                   "stroke-dashoffset": 283 - (2.83 * videoProgress),
                 }),
               ),
-              videoLoading ? `${videoProgress}%` : "▶",
+              "▶",
             ),
             error && h("div", { class: "video-error", role: "alert" }, error),
           )
         : fullscreenStatus === "failed"
           ? h("div", { class: "download-state", role: "alert" },
             openedImage.preview_error || openedImage.error || "Could not load preview")
-          : h("div", { class: "fullscreen-image" },
+        : openedImage.preview_path
+          ? h("div", { class: "fullscreen-image" },
             h("img", {
               src: `/api/image?path=${encodeURIComponent(openedImage.preview_path)}`,
               alt: openedImage.label,
@@ -515,7 +753,10 @@ function App() {
               h("span", { class: "spinner", "aria-hidden": "true" }),
               openedImage.preview_status === "decrypting" ? "Decrypting preview…" :
                 `Loading preview… ${openedImage.preview_progress ?? openedImage.progress ?? 0}%`),
-          ),
+          )
+          : h("div", { class: "fullscreen-image" },
+            h("span", { class: "placeholder", "aria-hidden": "true" }, "📄"),
+            h("div", null, openedImage.label)),
     ),
   );
 }

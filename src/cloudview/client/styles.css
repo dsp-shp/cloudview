@@ -133,13 +133,19 @@
         background: Canvas;
     }
 
-    .card button {
+    .card button,
+    .card a {
         border: 0;
         color: inherit;
     }
 
+    .card a {
+        text-decoration: none;
+    }
+
     .entry {
         display: block;
+        position: relative;
         width: 100%;
         aspect-ratio: 1;
         padding: 0;
@@ -187,6 +193,26 @@
 
     .entry:hover {
         background: color-mix(in srgb, CanvasText 5%, Canvas);
+    }
+
+    .entry[aria-pressed="true"] {
+        z-index: 2;
+        outline: 4px solid #b6ff00;
+        outline-offset: -4px;
+        background: color-mix(in srgb, CanvasText 28%, Canvas);
+    }
+
+    .entry[aria-pressed="true"]::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        background: rgb(0 0 0 / 38%);
+        box-shadow: inset 0 0 0 4px #b6ff00;
+    }
+
+    .entry[aria-pressed="true"] .preview img {
+        filter: brightness(.62);
     }
 
     .preview {
@@ -384,4 +410,17 @@
 
     .shake-error {
         animation: shake 0.35s ease-in-out;
+    }
+
+
+        /* Removes the dark gradient at the bottom (and top, if present) */
+    video::-webkit-media-controls-panel {
+        background-image: none !important;
+        background-color: transparent !important;
+    }
+
+    /* Ensures the outer wrapper doesn't add a fallback gradient */
+    video::-webkit-media-controls-enclosure {
+        background-image: none !important;
+        background-color: transparent !important;
     }

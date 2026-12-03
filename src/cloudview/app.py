@@ -86,6 +86,7 @@ class RemoteStore:
         self._listing_cache_root = cache.parent / f"{cache.name}-listings"
         self._fresh_lists: set[str] = set()
         self._refreshing_lists: set[str] = set()
+        self._list_errors: dict[str, str] = {}
         self._last_list_refresh: dict[str, float] = {}
         self._active_directory: str | None = None
 
@@ -323,6 +324,7 @@ class RemoteStore:
         self._fresh_lists.discard(source)
         if source in self._refreshing_lists:
             return
+        self._list_errors.pop(source, None)
         self._last_list_refresh[source] = now
         self._refreshing_lists.add(source)
         task = asyncio.create_task(self._refresh_list(source))
@@ -339,7 +341,9 @@ class RemoteStore:
     async def _refresh_list(self, source: str) -> None:
         try:
             await asyncio.to_thread(self._load_remote_list, source, True)
+            self._list_errors.pop(source, None)
         except Exception:
+            self._list_errors[source] = "Directory cannot be read"
             logger.exception("Could not refresh directory listing for %s", source)
         finally:
             self._refreshing_lists.discard(source)
@@ -562,7 +566,7 @@ def create_app(
 
     @app.get("/logout", response_model=None)
     @app.post("/logout", response_model=None)
-    async def logout(request: Request) -> dict[str, bool] | RedirectResponse:
+    async def logout(request: Request) -> dict[str, bool | str] | RedirectResponse:
         current_store = app.state.store
         if current_store is not None:
             current_store.terminate_processes()
@@ -600,7 +604,7 @@ def create_app(
         app.state.remote = app.state.remote_root
         if request.method == "GET":
             return RedirectResponse("/", status_code=303)
-        return {"unlocked": False}
+        return {"unlocked": False, "event": "logout"}
 
     @app.post("/api/unlock")
     async def unlock(request: Request) -> dict[str, bool]:
@@ -642,10 +646,18 @@ def create_app(
             children = cached_children
             stale = remote not in store()._fresh_lists
         else:
-            if not await asyncio.to_thread(store().exists_dir, remote):
+            if remote in store()._list_errors:
+                store()._list_errors.pop(remote, None)
                 raise HTTPException(status_code=404, detail="Directory not found")
-            children = await asyncio.to_thread(store().list_dir, remote)
-            stale = False
+            store().start_list_refresh(remote)
+            relative = store().relative(remote)
+            display_parts = [store()._plain_name(part) for part in Path(relative).parts]
+            return {
+                "display_path": "/" + "/".join(display_parts),
+                "entries": [],
+                "stale": True,
+                "loading": True,
+            }
         try:
             relative = store().relative(remote)
             display_parts = [store()._plain_name(part) for part in Path(relative).parts]
@@ -675,13 +687,7 @@ def create_app(
                         str(item["Name"]) for item in thumbnails if not item.get("IsDir")
                     }
                 else:
-                    try:
-                        thumbnails = await asyncio.to_thread(store().list_dir, thumbnail_dir)
-                        thumbnail_names = {
-                            str(item["Name"]) for item in thumbnails if not item.get("IsDir")
-                        }
-                    except subprocess.CalledProcessError:
-                        pass
+                    store().start_list_refresh(thumbnail_dir)
             for child in children:
                 name = str(child["Name"])
                 if name.startswith("."):
@@ -726,7 +732,10 @@ def create_app(
             result.sort(key=lambda item: (not item["is_dir"], str(item["label"]).casefold()))
         except (OSError, subprocess.CalledProcessError, ValueError) as exc:
             raise HTTPException(status_code=403, detail="Directory cannot be read") from exc
-        return {"display_path": "/" + "/".join(display_parts), "entries": result, "stale": stale}
+        thumbnail_dir = remote.rstrip("/") + "/" + app.state.key.encrypt_text(".thumbnails")
+        loading = remote in store()._refreshing_lists or thumbnail_dir in store()._refreshing_lists
+        return {"display_path": "/" + "/".join(display_parts), "entries": result,
+                "stale": stale or loading, "loading": loading}
 
     @app.get("/api/status")
     async def download_status(path: str = Query(default="")) -> dict[str, object]:
@@ -831,7 +840,7 @@ def create_app(
         asset_path = (CLIENT_DIR / asset).resolve()
         if CLIENT_DIR.resolve() not in asset_path.parents or not asset_path.is_file():
             raise HTTPException(status_code=404, detail="Client asset not found")
-        return FileResponse(asset_path)
+        return FileResponse(asset_path, headers={"Cache-Control": "no-cache"})
 
     @app.get("/{path:path}", response_class=HTMLResponse)
     def client_route(path: str) -> str:

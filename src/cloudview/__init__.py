@@ -20,14 +20,20 @@ def main() -> None:
     import uvicorn
 
     parser = argparse.ArgumentParser(prog=SERVICE)
+    parser.add_argument("-i", "--host", default="127.0.0.1", help=(
+        "host to run service with, defaults to localhost"
+    ))
+    parser.add_argument("-p", "--port", default=8765, type=int, help=(
+        "port to run service with, defaults to 8765"
+    ))
     parser.add_argument("--no-cache", action="store_false", dest="use_cache", help=(
-        "Disable caching."
+        "disable caching, defaults to false (use cache)"
     ))
     parser.add_argument("source_path", type=str, help=(
-        'Path or location for the selected source. For local source simply ' + \
-        'use absolute path "/home/test/source" or "local:/home/test/source". ' + \
-        'For remote rclone and specific service use "{service}:{path}" like ' + \
-        '"yandex:/test".'
+        'path or location for the selected source; for local source simply ' + \
+        'use absolute path "/home/test/source" or "local:/home/test/source"; ' + \
+        'for remote rclone and specific service use "{service}:{path}" like ' + \
+        '"yandex:/test"'
     ))
     args = parser.parse_args()
 
@@ -39,8 +45,8 @@ def main() -> None:
 
     uvicorn.run(
         create_app(source_path, args.use_cache),
-        host="127.0.0.1",
-        port=8765,
+        host=args.host,
+        port=args.port,
         use_colors=True,
         log_level=logging.INFO,
         access_log=False,
