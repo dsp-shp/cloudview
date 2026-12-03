@@ -44,4 +44,5 @@ def main() -> None:
         use_colors=True,
         log_level=logging.INFO,
         access_log=False,
+        timeout_graceful_shutdown=5,
     )

@@ -78,6 +78,9 @@ class RemoteStore:
         self.key = key
         self.local_source = local_source
         self.downloads: dict[str, Download] = {}
+        self._processes: set[subprocess.Popen[str]] = set()
+        self._processes_lock = threading.Lock()
+        self._background_tasks: set[asyncio.Task[None]] = set()
         self._lists: dict[str, tuple[float, list[dict[str, object]]]] = {}
         self._types: dict[str, tuple[float, bool]] = {}
         self._listing_cache_root = cache.parent / f"{cache.name}-listings"
@@ -101,8 +104,19 @@ class RemoteStore:
         command = ["rclone", *args]
         started = time.monotonic()
         logger.info("rclone request started: %s", shlex.join(command))
+        process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        with self._processes_lock:
+            self._processes.add(process)
         try:
-            result = subprocess.run(command, capture_output=True, text=True, check=True)
+            try:
+                stdout, stderr = process.communicate(timeout=30)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                stdout, stderr = process.communicate()
+                raise subprocess.TimeoutExpired(command, 30, output=stdout, stderr=stderr)
+            result = subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
+            if process.returncode:
+                raise subprocess.CalledProcessError(process.returncode, command, stdout, stderr)
         except subprocess.CalledProcessError as exc:
             elapsed = time.monotonic() - started
             logger.error(
@@ -113,6 +127,9 @@ class RemoteStore:
                 (exc.stderr or "").strip(),
             )
             raise
+        finally:
+            with self._processes_lock:
+                self._processes.discard(process)
         elapsed = time.monotonic() - started
         logger.info(
             "rclone request finished in %.3fs (stdout=%d bytes, stderr=%d bytes): %s",
@@ -122,6 +139,13 @@ class RemoteStore:
             shlex.join(command),
         )
         return result
+
+    def terminate_processes(self) -> None:
+        with self._processes_lock:
+            processes = list(self._processes)
+        for process in processes:
+            if process.poll() is None:
+                process.kill()
 
     def _copy_to(self, source: str, destination: Path, item: Download) -> None:
         with socket.socket() as probe:
@@ -301,7 +325,16 @@ class RemoteStore:
             return
         self._last_list_refresh[source] = now
         self._refreshing_lists.add(source)
-        asyncio.create_task(self._refresh_list(source))
+        task = asyncio.create_task(self._refresh_list(source))
+        self._background_tasks.add(task)
+        task.add_done_callback(self._background_tasks.discard)
+
+    async def stop_background_tasks(self) -> None:
+        tasks = list(self._background_tasks)
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
 
     async def _refresh_list(self, source: str) -> None:
         try:
@@ -445,6 +478,8 @@ async def lifespan(app: FastAPI):
         yield
     finally:
         if app.state.store is not None:
+            app.state.store.terminate_processes()
+            await app.state.store.stop_background_tasks()
             downloads = list(app.state.store.downloads.values())
             for item in downloads:
                 if item.task and not item.task.done():
@@ -489,6 +524,7 @@ def create_app(
     app.state.use_cache = use_cache
     video_jobs: dict[str, VideoJob] = {}
     video_expiry_tasks: dict[str, asyncio.Task[None]] = {}
+    video_prepare_tasks: set[asyncio.Task[None]] = set()
 
     def store() -> RemoteStore:
         if app.state.store is None:
@@ -523,6 +559,48 @@ def create_app(
     @app.get("/api/session")
     def session_status() -> dict[str, bool]:
         return {"unlocked": app.state.store is not None}
+
+    @app.get("/logout", response_model=None)
+    @app.post("/logout", response_model=None)
+    async def logout(request: Request) -> dict[str, bool] | RedirectResponse:
+        current_store = app.state.store
+        if current_store is not None:
+            current_store.terminate_processes()
+            await current_store.stop_background_tasks()
+            downloads = list(current_store.downloads.values())
+            for item in downloads:
+                if item.task and not item.task.done():
+                    item.cancel_event.set()
+                    process = item.process
+                    if process is not None and process.poll() is None:
+                        process.terminate()
+            tasks = [item.task for item in downloads if item.task is not None]
+            if tasks:
+                try:
+                    await asyncio.wait_for(asyncio.gather(*tasks, return_exceptions=True), timeout=5)
+                except TimeoutError:
+                    for item in downloads:
+                        process = item.process
+                        if process is not None and process.poll() is None:
+                            process.kill()
+            current_store.downloads.clear()
+
+        for task in video_prepare_tasks:
+            task.cancel()
+        video_prepare_tasks.clear()
+        for job_id, task in list(video_expiry_tasks.items()):
+            task.cancel()
+            video_expiry_tasks.pop(job_id, None)
+        video_jobs.clear()
+        shutil.rmtree(app.state.workspace, ignore_errors=True)
+        app.state.workspace.mkdir(parents=True, exist_ok=True)
+        app.state.store = None
+        app.state.key = None
+        app.state.password = ""
+        app.state.remote = app.state.remote_root
+        if request.method == "GET":
+            return RedirectResponse("/", status_code=303)
+        return {"unlocked": False}
 
     @app.post("/api/unlock")
     async def unlock(request: Request) -> dict[str, bool]:
@@ -725,7 +803,9 @@ def create_app(
             schedule_video_cleanup(job)
             return {"job_id": job.id, "video_url": f"/api/video/jobs/{job.id}/file"}
         video_jobs[job.id] = job
-        asyncio.create_task(_prepare_video(job, video_jobs, video_expiry_tasks, store(), source))
+        task = asyncio.create_task(_prepare_video(job, video_jobs, video_expiry_tasks, store(), source))
+        video_prepare_tasks.add(task)
+        task.add_done_callback(video_prepare_tasks.discard)
         return {"job_id": job.id}
 
     @app.get("/api/video/jobs/{job_id}")
@@ -755,7 +835,9 @@ def create_app(
 
     @app.get("/{path:path}", response_class=HTMLResponse)
     def client_route(path: str) -> str:
-        if not app.state.key:
+        if path.strip("/ ") == "favicon.ico":
+            return INDEX_HTML
+        if not app.state.key or path.strip("/ ") == "logout":
             return RedirectResponse("/")
         parts = []
         for x in str(path).split("/"):
