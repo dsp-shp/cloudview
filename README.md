@@ -30,8 +30,7 @@ Open [http://127.0.0.1:8765](http://127.0.0.1:8765) in your browser and enter a 
 ## Options
 
 ```text
-cloudview [--secret SECRET] [--no-cache] SOURCE_PATH
+cloudview [--no-cache] SOURCE_PATH
 ```
 
-- `--secret` sets the service secret used for encryption. It defaults to `cloudview`; keep it consistent to access existing files.
 - `--no-cache` disables local caching.
