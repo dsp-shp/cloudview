@@ -2,6 +2,8 @@ import { h, render } from "https://esm.sh/preact@10.26.4";
 import { useEffect, useRef, useState } from "https://esm.sh/preact@10.26.4/hooks";
 import { parentPath, readRoute, retryPreview, routeUrl } from "./utils.js";
 import * as api from "./api.js";
+import {IconFolder} from "./icons/folder.js";
+
 
 function App() {
   const [route, setRoute] = useState(readRoute());
@@ -15,6 +17,7 @@ function App() {
   const [videoLoading, setVideoLoading] = useState(false);
   const [videoProgress, setVideoProgress] = useState(0);
   const [unlocked, setUnlocked] = useState(false);
+  const [sessionChecked, setSessionChecked] = useState(false);
   const [disconnected, setDisconnected] = useState(false);
   const [password, setPassword] = useState("");
   const [unlocking, setUnlocking] = useState(false);
@@ -22,6 +25,7 @@ function App() {
   const [unlockSuccess, setUnlockSuccess] = useState("");
   const [shake, setShake] = useState(false);
   const videoController = useRef(null);
+  const fullscreenImageRef = useRef(null);
   const logoutInProgressRef = useRef(false);
   const sessionChannelRef = useRef(null);
   const lockSessionRef = useRef(null);
@@ -29,6 +33,8 @@ function App() {
   const directoryPathRef = useRef(null);
   const initialRoutePendingRef = useRef(true);
   const typeSearchRef = useRef({ text: "", time: 0 });
+  const previewTouchStartRef = useRef(null);
+  const normalViewportScaleRef = useRef(window.visualViewport?.scale ?? 1);
   const path = route.path;
   const fullscreenStatus = openedImage?.preview_path
     ? openedImage.preview_status : openedImage?.status;
@@ -40,30 +46,75 @@ function App() {
   }, []);
 
   useEffect(() => {
-    let lastSuccess = Date.now();
-    let checking = false;
-    const timer = window.setInterval(async () => {
-      if (Date.now() - lastSuccess >= 15000) {
-        setDisconnected(true);
-        window.clearInterval(timer);
-        return;
-      }
-      if (checking) return;
-      checking = true;
-      const controller = new AbortController();
-      const timeout = window.setTimeout(() => controller.abort(), 4000);
-      try {
-        const response = await api.health(controller.signal);
-        if (response.ok) lastSuccess = Date.now();
-      } catch (_) {
-        // The next interval checks whether the 15 second outage limit was reached.
-      } finally {
-        window.clearTimeout(timeout);
-        checking = false;
-      }
-    }, 5000);
-    return () => window.clearInterval(timer);
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+    const updateViewport = () => {
+      // Let the browser scale the fullscreen content during pinch zoom. Updating
+      // these dimensions while zoomed would counteract the browser's scaling.
+      if (viewport.scale > normalViewportScaleRef.current + 0.01) return;
+      const root = document.documentElement;
+      root.style.setProperty("--visual-viewport-top", `${viewport.offsetTop}px`);
+      root.style.setProperty("--visual-viewport-left", `${viewport.offsetLeft}px`);
+      root.style.setProperty("--visual-viewport-width", `${viewport.width}px`);
+      root.style.setProperty("--visual-viewport-height", `${viewport.height}px`);
+    };
+    updateViewport();
+    viewport.addEventListener("resize", updateViewport);
+    viewport.addEventListener("scroll", updateViewport);
+    window.addEventListener("resize", updateViewport);
+    return () => {
+      viewport.removeEventListener("resize", updateViewport);
+      viewport.removeEventListener("scroll", updateViewport);
+      window.removeEventListener("resize", updateViewport);
+    };
   }, []);
+
+  useEffect(() => {
+    const image = fullscreenImageRef.current;
+    const container = image?.parentElement;
+    if (!image || !container) return;
+    const fitImage = () => {
+      if (!image.naturalWidth || !image.naturalHeight) return;
+      const { width, height } = container.getBoundingClientRect();
+      const scale = Math.min(width / image.naturalWidth, height / image.naturalHeight);
+      image.style.width = `${image.naturalWidth * scale}px`;
+      image.style.height = `${image.naturalHeight * scale}px`;
+    };
+    if (image.complete) fitImage();
+    image.addEventListener("load", fitImage);
+    const observer = new ResizeObserver(fitImage);
+    observer.observe(container);
+    return () => {
+      image.removeEventListener("load", fitImage);
+      observer.disconnect();
+    };
+  }, [openedImage?.path]);
+
+  // useEffect(() => {
+  //   let lastSuccess = Date.now();
+  //   let checking = false;
+  //   const timer = window.setInterval(async () => {
+  //     if (Date.now() - lastSuccess >= 15000) {
+  //       setDisconnected(true);
+  //       window.clearInterval(timer);
+  //       return;
+  //     }
+  //     if (checking) return;
+  //     checking = true;
+  //     const controller = new AbortController();
+  //     const timeout = window.setTimeout(() => controller.abort(), 4000);
+  //     try {
+  //       const response = await api.health(controller.signal);
+  //       if (response.ok) lastSuccess = Date.now();
+  //     } catch (_) {
+  //       // The next interval checks whether the 15 second outage limit was reached.
+  //     } finally {
+  //       window.clearTimeout(timeout);
+  //       checking = false;
+  //     }
+  //   }, 5000);
+  //   return () => window.clearInterval(timer);
+  // }, []);
 
   const triggerError = () => {
     setUnlockError(true);
@@ -79,7 +130,10 @@ function App() {
       .then(session => {
         if (!cancelled && session.unlocked) setUnlocked(true);
       })
-      .catch(() => { });
+      .catch(() => { })
+      .finally(() => {
+        if (!cancelled) setSessionChecked(true);
+      });
     return () => { cancelled = true; };
   }, []);
 
@@ -158,6 +212,15 @@ function App() {
     setVideoLoading(false);
   }
 
+  function stepMedia(direction) {
+    if (!openedImage) return;
+    const media = entries.filter(entry => entry.is_image || entry.is_video);
+    const index = media.findIndex(entry => entry.path === openedImage.path);
+    if (index < 0 || media.length < 2) return;
+    const next = media[(index + direction + media.length) % media.length];
+    openEntry(next, true);
+  }
+
   function lockSession() {
     videoController.current?.abort();
     videoController.current = null;
@@ -189,7 +252,7 @@ function App() {
     videoController.current?.abort();
     videoController.current = null;
     try {
-      const response = await fetch("/logout", { method: "POST" });
+      const response = await api.logout();
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail || "Could not log out");
       if (data.event === "logout") sessionChannelRef.current?.postMessage({ type: "logout" });
@@ -234,13 +297,8 @@ function App() {
           return;
         }
         if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
-          const media = entries.filter(entry => entry.is_image || entry.is_video);
-          const index = media.findIndex(entry => entry.path === openedImage.path);
-          if (index < 0 || media.length < 2) return;
           event.preventDefault();
-          const offset = event.key === "ArrowRight" ? 1 : -1;
-          const next = media[(index + offset + media.length) % media.length];
-          openEntry(next, true);
+          stepMedia(event.key === "ArrowRight" ? 1 : -1);
         }
       } else if (unlocked && !["INPUT", "TEXTAREA", "SELECT"].includes(event.target?.tagName)) {
         const nodes = [...document.querySelectorAll("[data-entry-path]")];
@@ -554,6 +612,7 @@ function App() {
   ].filter(group => group.entries.length);
 
   if (disconnected) return h("main", { class: "disconnected" }, "DISCONNECTED");
+  if (!sessionChecked) return null;
 
   if (!unlocked) return h("main", { class: "login" },
     h("form", { onSubmit: submitPassword },
@@ -578,14 +637,15 @@ function App() {
         style: {
           fontWeight: 1000,
           color: unlockSuccess ? "#00ff00" : unlockError ? "#ff3b30" : "#ffffff",
-          width: `${Math.max(10, password.length + 2)}ch`,
           minWidth: "0",
-          boxSizing: "content-box",
-          textAlign: password.length === 0 ? "right" : "center",
+          maxWidth: "100%",
+          boxSizing: "border-box",
+          textAlign: "center",
           transition: "width 0.1s, color 0.2s",
           display: "block",
           margin: "0 auto",
           background: "transparent",
+          caretColor: "transparent",
         }
       }),
     ),
@@ -596,7 +656,7 @@ function App() {
       if (!event.target.closest?.("[data-entry-path]")) setSelectedPath(null);
     }
   },
-    !openedImage && h("section", null,
+    !openedImage && h("section", { class: "browser" },
       h("div", { id: "location" }, location),
       h("div", { id: "error", role: "alert" }, error),
       h("div", { id: "entries" },
@@ -626,7 +686,13 @@ function App() {
                 },
                 onLoad: event => { event.currentTarget.dataset.retries = "0"; },
               })
-              : h("span", { class: "placeholder", "aria-hidden": "true" }, entry.is_dir ? "📁" : isVideo ? "🎬" : "📄");
+              : h("span", {
+              class: "placeholder",
+              "aria-hidden": "true",
+              innerHTML: entry.is_dir
+                ? IconFolder
+                : isVideo ? "🎬" : "📄"
+            });
             const active = status => ["queued", "downloading", "decrypting"].includes(status);
             const failed = entry.status === "failed" || entry.preview_status === "failed";
             const pending = active(entry.status) || active(entry.preview_status) || failed;
@@ -649,19 +715,16 @@ function App() {
                 "data-entry-path": entry.path,
                 "data-entry-label": entry.label,
                 onClick: event => {
-                  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                  if (event.button !== 0) return;
+                  if (event.shiftKey) {
+                    event.preventDefault();
+                    typeSearchRef.current = { text: "", time: 0 };
+                    setSelectedPath(entry.path);
+                    return;
+                  }
+                  if (event.metaKey || event.ctrlKey || event.altKey) return;
                   event.preventDefault();
                   typeSearchRef.current = { text: "", time: 0 };
-                  setSelectedPath(current => current === entry.path ? null : entry.path);
-                },
-                onContextMenu: () => {
-                  typeSearchRef.current = { text: "", time: 0 };
-                  setSelectedPath(entry.path);
-                },
-                onDblClick: event => {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  setSelectedPath(entry.path);
                   if (entry.is_dir) navigate(entry.path);
                   else openEntry(entry);
                 },
@@ -670,6 +733,12 @@ function App() {
           ),
         ),
       ),
+      h("div", { id: "logout"},
+        h("button", {
+          type: "button",
+          onClick: logout
+        }, "LOGOUT")
+      )
     ),
     openedImage && h("div", {
       class: "fullscreen",
@@ -677,13 +746,30 @@ function App() {
       "aria-modal": "true",
       "aria-label": openedImage.label,
       onClick: event => { if (event.target === event.currentTarget) closePreview(); },
+      onTouchStart: event => {
+        previewTouchStartRef.current = window.visualViewport?.scale > normalViewportScaleRef.current + 0.01 || event.touches.length !== 1
+          ? null
+          : { x: event.touches[0].clientX, y: event.touches[0].clientY };
+      },
+      onTouchCancel: () => {
+        previewTouchStartRef.current = null;
+      },
+      onTouchEnd: event => {
+        const start = previewTouchStartRef.current;
+        previewTouchStartRef.current = null;
+        if (!start || event.changedTouches.length !== 1 ||
+          window.visualViewport?.scale > normalViewportScaleRef.current + 0.01) return;
+        const dx = event.changedTouches[0].clientX - start.x;
+        const dy = event.changedTouches[0].clientY - start.y;
+        if (dy > 80 && dy > Math.abs(dx) * 1.25) {
+          closePreview();
+          return;
+        }
+        if (Math.abs(dx) >= 48 && Math.abs(dx) > Math.abs(dy) * 1.25) {
+          stepMedia(dx < 0 ? 1 : -1);
+        }
+      },
     },
-      h("button", {
-        class: "close",
-        type: "button",
-        "aria-label": "Close",
-        onClick: closePreview,
-      }, "×"),
       openedImage.is_video
         ? videoUrl
           ? h("video", {
@@ -736,6 +822,7 @@ function App() {
         : openedImage.preview_path
           ? h("div", { class: "fullscreen-image" },
             h("img", {
+              ref: fullscreenImageRef,
               src: `/api/image?path=${encodeURIComponent(openedImage.preview_path)}`,
               alt: openedImage.label,
               onError: event => {

@@ -27,6 +27,10 @@ export function unlock(password) {
   });
 }
 
+export function logout() {
+  return fetch(`/logout`, { method: "POST" });
+}
+
 export function openInFinder(path) {
   return fetch(`/api/open-in-finder?path=${queryPath(path)}`, { method: "POST" });
 }
