@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse, HTMLResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 
 from cloudview import SERVICE
 from cloudview.encryption import Key
@@ -36,7 +36,8 @@ VIDEO_SUFFIXES = frozenset({".mp4", ".mov", ".mkv", ".avi", ".webm"})
 REMOTE_LIST_TTL = 2.0
 REMOTE_TYPE_TTL = 10.0
 VIDEO_PREVIEW_DELAY = 0
-INDEX_HTML = (Path(__file__).parent / "client/index.html").read_text()
+CLIENT_DIR = Path(__file__).parent / "client"
+INDEX_HTML = (CLIENT_DIR / "index.html").read_text()
 
 
 @dataclass
@@ -192,7 +193,12 @@ class RemoteStore:
                     logger.info("rclone transfer progress: %d%% (%s)", item.progress, source)
                     last_logged_progress = item.progress
             time.sleep(0.25)
-        return_code = process.wait()
+        try:
+            return_code = process.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            logger.warning("rclone did not stop after termination; killing it: %s", shlex.join(display_command))
+            process.kill()
+            return_code = process.wait()
         item.process = None
         output_thread.join(timeout=1)
         elapsed = time.monotonic() - started
@@ -439,9 +445,23 @@ async def lifespan(app: FastAPI):
         yield
     finally:
         if app.state.store is not None:
-            for item in app.state.store.downloads.values():
+            downloads = list(app.state.store.downloads.values())
+            for item in downloads:
                 if item.task and not item.task.done():
-                    item.task.cancel()
+                    item.cancel_event.set()
+                    process = item.process
+                    if process is not None and process.poll() is None:
+                        process.terminate()
+            tasks = [item.task for item in downloads if item.task is not None]
+            if tasks:
+                try:
+                    await asyncio.wait_for(asyncio.gather(*tasks, return_exceptions=True), timeout=5)
+                except TimeoutError:
+                    logger.warning("Timed out waiting for downloads to stop during shutdown")
+                    for item in downloads:
+                        process = item.process
+                        if process is not None and process.poll() is None:
+                            process.kill()
         shutil.rmtree(workspace, ignore_errors=True)
 
         if not app.state.use_cache:
@@ -487,6 +507,18 @@ def create_app(
     @app.get("/", response_class=HTMLResponse)
     def index() -> str:
         return INDEX_HTML
+
+    @app.get("/api/health")
+    async def health() -> dict[str, str]:
+        return {"status": "ok"}
+
+    @app.get("/service-worker.js")
+    def service_worker() -> FileResponse:
+        return FileResponse(
+            CLIENT_DIR / "service-worker.js",
+            media_type="application/javascript",
+            headers={"Service-Worker-Allowed": "/", "Cache-Control": "no-cache"},
+        )
 
     @app.get("/api/session")
     def session_status() -> dict[str, bool]:
@@ -642,12 +674,13 @@ def create_app(
         local = store().local_directory_path(remote)
         local.mkdir(parents=True, exist_ok=True)
         try:
-            subprocess.Popen(
-                ["open", str(local)],
+            process = await asyncio.create_subprocess_exec(
+                "open", str(local),
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 start_new_session=True,
             )
+            asyncio.create_task(process.wait())
         except OSError as exc:
             raise HTTPException(status_code=500, detail="Could not open folder in Finder") from exc
         return {"opened": True}
@@ -713,9 +746,31 @@ def create_app(
         schedule_video_cleanup(job)
         return FileResponse(job.video_path, media_type=job.media_type)
 
+    @app.get("/client/{asset:path}")
+    def client_asset(asset: str) -> FileResponse:
+        asset_path = (CLIENT_DIR / asset).resolve()
+        if CLIENT_DIR.resolve() not in asset_path.parents or not asset_path.is_file():
+            raise HTTPException(status_code=404, detail="Client asset not found")
+        return FileResponse(asset_path)
+
     @app.get("/{path:path}", response_class=HTMLResponse)
     def client_route(path: str) -> str:
-        return INDEX_HTML
+        if not app.state.key:
+            return RedirectResponse("/")
+        parts = []
+        for x in str(path).split("/"):
+            print(x)
+            try:
+                app.state.key.decrypt_text(x)
+                parts.append(x)
+            except ValueError:
+                parts.append(app.state.key.encrypt_text(x))
+        print(parts)
+        new_path = '/'.join(parts).strip("/ ")
+        print(new_path)
+        return INDEX_HTML if new_path == path.strip("/ ") else RedirectResponse("/" + new_path)
+
+
 
     return app
 
@@ -752,7 +807,7 @@ async def _prepare_video(job: VideoJob, jobs: dict[str, VideoJob], expiry_tasks:
         job.progress = 100
         job.status = "ready"
         expiry_tasks[job.id] = asyncio.create_task(_expire_video_job(job, jobs, expiry_tasks))
-    except Exception as exc:
+    except Exception as exc: # noqa: BLE001
         job.status = "failed"
         job.error = str(exc) or "Could not prepare video"
         expiry_tasks[job.id] = asyncio.create_task(_expire_video_job(job, jobs, expiry_tasks))

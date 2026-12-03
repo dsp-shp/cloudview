@@ -36,11 +36,11 @@ class Directory:
         """Whether this descriptor refers to a directory with an encrypted name."""
         return self._encrypted
 
-    def encrypt(self) -> "EncryptedDirectory":
+    def encrypt(self) -> EncryptedDirectory:
         """Return a descriptor for the same directory under its encrypted name."""
         return EncryptedDirectory(self.encrypted_path, self.key)
 
-    def encrypt_recursively(self) -> "EncryptedDirectory":
+    def encrypt_recursively(self) -> EncryptedDirectory:
         """Create an encrypted sibling directory, preserving this source tree."""
         if self.encrypted:
             raise ValueError("Directory is already encrypted")

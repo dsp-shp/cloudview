@@ -1,0 +1,387 @@
+    :root {
+        color-scheme: light dark;
+        font: 16px 'JetBrains Mono', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    }
+
+    body {
+        max-width: 1280px;
+        margin: 0rem auto;
+        padding: 0 1rem;
+        overflow-x: hidden;
+    }
+
+    .login {
+        min-height: 100vh;
+        /* display: grid; */
+        /* align-items: center; */
+        /* place-items: center; */
+        display: flex;
+        justify-content: center; /* horizontal */
+        align-items: center;     /* vertical */
+    }
+
+    .disconnected {
+        min-height: 100vh;
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        font-size: 24px;
+        background: #121212;
+        color: rgb(255 255 255 / 40%);
+        font-weight: 1000;
+    }
+
+    .login form {
+        width: "100%";
+        /* width: min(100%, 24rem); */
+        /* display: grid; */
+        gap: 1rem;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+    }
+
+    .login input {
+        box-sizing: border-box;
+        width: 100%;
+        padding: .8rem;
+        font: inherit;
+    }
+
+    #password {
+        text-align: center;
+        width: 6ch;
+        min-width: 6ch;
+        max-width: 90vw;
+        border: none;
+        /* border-bottom: 2px solid #fff; */
+        outline: none;
+        font-size: 24px;
+        letter-spacing: 2px;
+    }
+
+    #password::placeholder {
+        color: rgb(255 255 255);
+    }
+
+    .login button {
+        padding: .75rem 1rem;
+    }
+
+    #login-error {
+        color: #d44;
+    }
+
+    h1 {
+        margin-bottom: .3rem;
+    }
+
+    #location {
+        color: GrayText;
+        overflow-wrap: anywhere;
+        padding: 0 1rem .55rem;
+        width: 100vw;
+        margin-left: calc(50% - 50vw);
+        margin-bottom: 1.5rem;
+    }
+
+    button {
+        font: inherit;
+        cursor: pointer;
+    }
+
+    #entries {
+        display: grid;
+        gap: 2rem;
+        width: 100vw;
+        margin-left: calc(50% - 50vw);
+        box-sizing: border-box;
+    }
+
+    .entry-group {
+        min-width: 0;
+    }
+
+    .group-title {
+        margin: 0 0 0rem;
+        padding: 0 1rem .55rem;
+        border-bottom: 1px solid color-mix(in srgb, CanvasText 18%, Canvas);
+        color: GrayText;
+        font-size: .95rem;
+        font-weight: 1000;
+        letter-spacing: .04em;
+    }
+
+    .entry-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(min(220px, calc(50vw - 1px)), 1fr));
+        gap: 1px;
+        padding: 0;
+        list-style: none;
+        background: color-mix(in srgb, CanvasText 0%, Canvas);
+        margin: 0rem;
+    }
+
+    .folder-list {
+        display: block;
+        background: none;
+    }
+
+    .card {
+        min-width: 0;
+        overflow: hidden;
+        background: Canvas;
+    }
+
+    .card button {
+        border: 0;
+        color: inherit;
+    }
+
+    .entry {
+        display: block;
+        width: 100%;
+        aspect-ratio: 1;
+        padding: 0;
+        border: 0;
+        text-align: center;
+        background: Canvas;
+    }
+
+    .entry-label {
+        display: block;
+        overflow: hidden;
+        padding: .5rem;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .folder-list .card {
+        border-bottom: 1px solid color-mix(in srgb, CanvasText 12%, Canvas);
+    }
+
+    .folder-entry {
+        display: flex;
+        aspect-ratio: auto;
+        align-items: center;
+        gap: .75rem;
+        padding: .65rem 1rem;
+        text-align: left;
+    }
+
+    .folder-entry .preview {
+        flex: 0 0 1.5rem;
+        width: 1.5rem;
+        height: 1.5rem;
+    }
+
+    .folder-entry .placeholder {
+        font-size: 1.25rem;
+        line-height: 1;
+    }
+
+    .folder-entry .entry-label {
+        min-width: 0;
+        padding: 0;
+    }
+
+    .entry:hover {
+        background: color-mix(in srgb, CanvasText 5%, Canvas);
+    }
+
+    .preview {
+        display: grid;
+        width: 100%;
+        height: 100%;
+        place-items: center;
+        overflow: hidden;
+        background: Canvas;
+    }
+
+    .preview img {
+        display: block;
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        object-position: center;
+    }
+
+    .download-state {
+        position: absolute;
+        inset: 0;
+        display: grid;
+        place-content: center;
+        gap: .65rem;
+        color: CanvasText;
+        background: color-mix(in srgb, Canvas 78%, transparent);
+        font-size: .9rem;
+    }
+
+    .preview {
+        position: relative;
+    }
+
+    .spinner {
+        width: 2rem;
+        height: 2rem;
+        margin: auto;
+        border: 3px solid color-mix(in srgb, CanvasText 25%, transparent);
+        border-top-color: CanvasText;
+        border-radius: 50%;
+        animation: spin .8s linear infinite;
+    }
+
+    @keyframes spin {
+        to {
+            transform: rotate(360deg);
+        }
+    }
+
+    .placeholder {
+        font-size: 3.5rem;
+    }
+
+    #error {
+        color: #d44;
+        width: 100vw;
+        margin-left: calc(50% - 50vw);
+    }
+
+    .fullscreen {
+        position: fixed;
+        z-index: 10;
+        inset: 0;
+        display: grid;
+        place-items: center;
+        padding: 3rem 1rem 1rem;
+        background: rgb(0 0 0 / 94%);
+    }
+
+    .fullscreen>img {
+        display: block;
+        width: auto;
+        height: auto;
+        max-width: calc(100vw - 2rem);
+        max-height: calc(100vh - 4rem);
+        max-height: calc(100dvh - 4rem);
+        object-fit: contain;
+    }
+
+    .fullscreen-image {
+        position: relative;
+        display: grid;
+        max-width: calc(100vw - 2rem);
+        max-height: calc(100dvh - 4rem);
+        place-items: center;
+    }
+
+    .fullscreen-image>img {
+        display: block;
+        width: auto;
+        height: auto;
+        max-width: calc(100vw - 2rem);
+        max-height: calc(100vh - 4rem);
+        max-height: calc(100dvh - 4rem);
+        object-fit: contain;
+    }
+
+    .video-stage {
+        position: relative;
+        display: grid;
+        width: 100%;
+        height: calc(100vh - 4rem);
+        height: calc(100dvh - 4rem);
+        max-height: calc(100vh - 4rem);
+        place-items: center;
+        object-fit: contain;
+    }
+
+    .video-stage img,
+    .video-stage video {
+        display: block;
+        width: 100%;
+        height: 100%;
+        max-height: calc(100vh - 4rem);
+        max-height: calc(100dvh - 4rem);
+        object-fit: contain;
+    }
+
+    .play {
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        display: grid;
+        width: 6rem;
+        height: 6rem;
+        transform: translate(-50%, -50%);
+        place-items: center;
+        border: 0;
+        border-radius: 50%;
+        color: white;
+        background: rgb(0 0 0 / 55%);
+        font-size: 2rem;
+    }
+
+    .play:disabled {
+        cursor: wait;
+    }
+
+    .progress-ring {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        transform: rotate(-90deg);
+    }
+
+    .progress-ring circle {
+        fill: none;
+        stroke-width: 3;
+    }
+
+    .progress-track {
+        stroke: rgb(255 255 255 / 30%);
+    }
+
+    .progress-value {
+        stroke: white;
+        stroke-dasharray: 283;
+        transition: stroke-dashoffset .08s linear;
+    }
+
+    .video-error {
+        position: absolute;
+        bottom: 1rem;
+        max-width: 90%;
+        color: white;
+        text-align: center;
+    }
+
+    .close {
+        position: absolute;
+        top: .75rem;
+        right: .75rem;
+        width: 2.75rem;
+        height: 2.75rem;
+        border: 0;
+        border-radius: 50%;
+        color: white;
+        background: rgb(255 255 255 / 18%);
+        font-size: 1.5rem;
+    }
+
+    @media (max-width: 520px) {
+        body {
+            margin-top: 1.5rem;
+        }
+    }
+
+    @keyframes shake {
+        0%, 100% { transform: translateX(0); }
+        20%, 60% { transform: translateX(-8px); }
+        40%, 80% { transform: translateX(8px); }
+    }
+
+    .shake-error {
+        animation: shake 0.35s ease-in-out;
+    }
