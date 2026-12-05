@@ -25,6 +25,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from cloudview import SERVICE
 from cloudview.encryption import Key
@@ -38,6 +39,30 @@ REMOTE_TYPE_TTL = 10.0
 VIDEO_PREVIEW_DELAY = 0
 CLIENT_DIR = Path(__file__).parent / "client"
 INDEX_HTML = (CLIENT_DIR / "index.html").read_text()
+
+
+class LogoutPriorityMiddleware:
+    """Cancel active HTTP requests as soon as a logout request reaches ASGI."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+        self._requests: set[asyncio.Task[object]] = set()
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        task = asyncio.current_task()
+        if task is None:
+            await self.app(scope, receive, send)
+            return
+        if scope["type"] == "http" and scope.get("path") in {"/logout", "/api/logout"}:
+            for active in tuple(self._requests):
+                if active is not task and not active.done():
+                    active.cancel()
+        else:
+            self._requests.add(task)
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            self._requests.discard(task)
 
 
 @dataclass
@@ -77,6 +102,10 @@ class RemoteStore:
         self.workspace = workspace
         self.key = key
         self.local_source = local_source
+        try:
+            self._loop = asyncio.get_running_loop()
+        except RuntimeError:
+            self._loop = None
         self.downloads: dict[str, Download] = {}
         self._processes: set[subprocess.Popen[str]] = set()
         self._processes_lock = threading.Lock()
@@ -317,6 +346,16 @@ class RemoteStore:
             logger.exception("Could not persist cached directory listing for %s", source)
 
     def start_list_refresh(self, source: str) -> None:
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            loop = None
+        if loop is not self._loop and self._loop is not None:
+            self._loop.call_soon_threadsafe(self._start_list_refresh, source)
+            return
+        self._start_list_refresh(source)
+
+    def _start_list_refresh(self, source: str) -> None:
         now = time.monotonic()
         last_refresh = self._last_list_refresh.get(source, 0)
         if source not in self._fresh_lists and now - last_refresh < 5:
@@ -361,6 +400,13 @@ class RemoteStore:
         cached = self._types.get(source)
         if cached is not None and time.monotonic() - cached[0] < REMOTE_TYPE_TTL:
             return cached[1]
+        # The cache directory is scoped by the entered password (see
+        # cache_directory), so a cached root is sufficient to unlock while
+        # the remote is offline. Directory listings are refreshed in the
+        # background after the UI opens and will pick up connectivity later.
+        if source == self.remote and self._has_cached_root():
+            self.cached_list(source)
+            return True
         try:
             info = json.loads(self._run("lsjson", source, "--stat").stdout)
             is_dir = bool(info.get("IsDir", False))
@@ -368,6 +414,17 @@ class RemoteStore:
             return is_dir
         except (subprocess.CalledProcessError, FileNotFoundError):
             return False
+
+    def _has_cached_root(self) -> bool:
+        listing = self._listing_path(self.remote)
+        try:
+            json.loads(listing.read_text())
+            return True
+        except (OSError, ValueError):
+            try:
+                return self.cache.is_dir() and any(self.cache.iterdir())
+            except OSError:
+                return False
 
     def is_file(self, source: str) -> bool:
         cached = self._types.get(source)
@@ -508,12 +565,47 @@ async def lifespan(app: FastAPI):
             shutil.rmtree(f"{cache_directory(app)}-listings", ignore_errors=True)
 
 
+async def _finish_logout(
+    store: RemoteStore | None,
+    workspace: Path,
+    tasks: set[asyncio.Task[None]],
+) -> None:
+    """Stop session work and remove decrypted files after logout has returned."""
+    for task in tasks:
+        task.cancel()
+    processes: list[subprocess.Popen[str]] = []
+    if store is not None:
+        for task in list(store._background_tasks):
+            task.cancel()
+        for item in store.downloads.values():
+            item.cancel_event.set()
+            if item.task is not None:
+                item.task.cancel()
+            if item.process is not None:
+                processes.append(item.process)
+        store.downloads.clear()
+
+    def cleanup() -> None:
+        if store is not None:
+            store.terminate_processes()
+        for process in processes:
+            if process.poll() is None:
+                try:
+                    process.kill()
+                except OSError:
+                    pass
+        shutil.rmtree(workspace, ignore_errors=True)
+
+    await asyncio.to_thread(cleanup)
+
+
 def create_app(
     source_root: str | Path | None,
     use_cache: bool = True
 ) -> FastAPI:
     """Create the app for a local path or an rclone remote specification."""
     app = FastAPI(title=SERVICE.capitalize(), lifespan=lifespan)
+    app.add_middleware(LogoutPriorityMiddleware)
     source_type, source_path = source_root.split(':')
     source_path = Path(source_path)
     if source_type.strip() == 'local':
@@ -568,40 +660,17 @@ def create_app(
     @app.post("/logout", response_model=None)
     async def logout(request: Request) -> dict[str, bool | str] | RedirectResponse:
         current_store = app.state.store
-        if current_store is not None:
-            current_store.terminate_processes()
-            await current_store.stop_background_tasks()
-            downloads = list(current_store.downloads.values())
-            for item in downloads:
-                if item.task and not item.task.done():
-                    item.cancel_event.set()
-                    process = item.process
-                    if process is not None and process.poll() is None:
-                        process.terminate()
-            tasks = [item.task for item in downloads if item.task is not None]
-            if tasks:
-                try:
-                    await asyncio.wait_for(asyncio.gather(*tasks, return_exceptions=True), timeout=5)
-                except TimeoutError:
-                    for item in downloads:
-                        process = item.process
-                        if process is not None and process.poll() is None:
-                            process.kill()
-            current_store.downloads.clear()
-
-        for task in video_prepare_tasks:
-            task.cancel()
-        video_prepare_tasks.clear()
-        for job_id, task in list(video_expiry_tasks.items()):
-            task.cancel()
-            video_expiry_tasks.pop(job_id, None)
-        video_jobs.clear()
-        shutil.rmtree(app.state.workspace, ignore_errors=True)
-        app.state.workspace.mkdir(parents=True, exist_ok=True)
+        old_workspace = app.state.workspace
         app.state.store = None
         app.state.key = None
         app.state.password = ""
         app.state.remote = app.state.remote_root
+        app.state.workspace = Path(tempfile.mkdtemp(prefix=f"{SERVICE}-session-"))
+        background_tasks = set(video_prepare_tasks) | set(video_expiry_tasks.values())
+        video_prepare_tasks.clear()
+        video_expiry_tasks.clear()
+        video_jobs.clear()
+        asyncio.create_task(_finish_logout(current_store, old_workspace, background_tasks))
         if request.method == "GET":
             return RedirectResponse("/", status_code=303)
         return {"unlocked": False, "event": "logout"}
@@ -631,7 +700,7 @@ def create_app(
         return {"unlocked": True}
 
     @app.get("/api/list")
-    async def list_directory(
+    def list_directory(
         path: str = Query(default=""),
         cached: bool = Query(default=False),
     ) -> dict[str, object]:
@@ -783,7 +852,7 @@ def create_app(
         if state.status != "ready":
             return Response(status_code=202, headers={"Retry-After": "1"})
         _, local = store().local_paths(source)
-        return Response(local.read_bytes(), media_type=mimetypes.guess_type(local.name)[0] or "application/octet-stream")
+        return FileResponse(local, media_type=mimetypes.guess_type(local.name)[0] or "application/octet-stream")
 
     @app.post("/api/video/jobs")
     async def start_video_job(path: str = Query(...)) -> dict[str, str]:

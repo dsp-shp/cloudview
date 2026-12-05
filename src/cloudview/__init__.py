@@ -20,7 +20,7 @@ def main() -> None:
     import uvicorn
 
     parser = argparse.ArgumentParser(prog=SERVICE)
-    parser.add_argument("-i", "--host", default="127.0.0.1", help=(
+    parser.add_argument("-i", "--host", default="0.0.0.0", help=(
         "host to run service with, defaults to localhost"
     ))
     parser.add_argument("-p", "--port", default=8765, type=int, help=(

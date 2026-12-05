@@ -427,23 +427,24 @@
         z-index: 5;
         right: max(0rem, env(safe-area-inset-right));
         bottom: max(0rem, env(safe-area-inset-bottom));
-        padding: 1.5rem;
-        width: 4rem;
-        height: 4rem;
+        padding: 0 2rem 0 0;
+        width: 3.25rem;
+        height: 3.25rem;
     }
 
     #logout button {
+        touch-action: manipulation;
         width: 100%;
         height: 100%;
         display: grid;
         place-items: center;
         padding: 0;
-        border: 1px #444444 solid;
+        border: 0.75px #aaaaaa solid;
         border-radius: 50%;
-        background: #000000;
-        color: #bbbbbb; /* #ff3b30; */
+        background: #181818;
+        color: #cccccc; /* #ff3b30; */
         font-size: 1.8rem;
-        font-weight: 700;
+        font-weight: 400;
         box-shadow: 0rem 0rem 4rem 0rem rgba(0, 0, 0, 0.9);
     }
 

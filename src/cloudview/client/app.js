@@ -9,6 +9,7 @@ function App() {
   const [route, setRoute] = useState(readRoute());
   const [entries, setEntries] = useState([]);
   const [selectedPath, setSelectedPath] = useState(null);
+  const [hideSelection, setHideSelection] = useState(false);
   const [listStale, setListStale] = useState(false);
   const [location, setLocation] = useState("/");
   const [error, setError] = useState("");
@@ -27,9 +28,11 @@ function App() {
   const videoController = useRef(null);
   const fullscreenImageRef = useRef(null);
   const logoutInProgressRef = useRef(false);
+  const logoutPointerRef = useRef(false);
   const sessionChannelRef = useRef(null);
   const lockSessionRef = useRef(null);
   const selectedEntryRef = useRef(null);
+  const returnScrollPathRef = useRef(null);
   const directoryPathRef = useRef(null);
   const initialRoutePendingRef = useRef(true);
   const typeSearchRef = useRef({ text: "", time: 0 });
@@ -58,14 +61,22 @@ function App() {
       root.style.setProperty("--visual-viewport-width", `${viewport.width}px`);
       root.style.setProperty("--visual-viewport-height", `${viewport.height}px`);
     };
+    let orientationTimer;
+    const updateAfterOrientation = () => {
+      window.clearTimeout(orientationTimer);
+      orientationTimer = window.setTimeout(updateViewport, 250);
+    };
     updateViewport();
     viewport.addEventListener("resize", updateViewport);
     viewport.addEventListener("scroll", updateViewport);
     window.addEventListener("resize", updateViewport);
+    window.addEventListener("orientationchange", updateAfterOrientation);
     return () => {
       viewport.removeEventListener("resize", updateViewport);
       viewport.removeEventListener("scroll", updateViewport);
       window.removeEventListener("resize", updateViewport);
+      window.removeEventListener("orientationchange", updateAfterOrientation);
+      window.clearTimeout(orientationTimer);
     };
   }, []);
 
@@ -182,6 +193,7 @@ function App() {
     else window.history.pushState({ serviceRoute: true }, "", routeUrl(nextPath));
     setRoute({ path: nextPath });
     setSelectedPath(null);
+    setHideSelection(false);
     setOpenedImage(null);
     setVideoUrl("");
     setVideoLoading(false);
@@ -197,6 +209,7 @@ function App() {
     selectedEntryRef.current = entry;
     setRoute({ path: entry.path });
     setSelectedPath(entry.path);
+    setHideSelection(false);
     setOpenedImage(entry);
     setVideoUrl("");
     setVideoLoading(false);
@@ -204,18 +217,27 @@ function App() {
   }
 
   function closePreview() {
+    const selection = openedImage;
+    returnScrollPathRef.current = selection?.path || null;
     videoController.current?.abort();
     videoController.current = null;
+    document.activeElement?.blur?.();
     if (window.history.state?.serviceRoute) window.history.back();
-    else navigate(parentPath(path));
-    setSelectedPath(null);
+    else {
+      navigate(parentPath(path));
+    }
+    setSelectedPath(selection?.path || null);
+    setHideSelection(true);
     setVideoUrl("");
     setVideoLoading(false);
   }
 
   function stepMedia(direction) {
     if (!openedImage) return;
-    const media = entries.filter(entry => entry.is_image || entry.is_video);
+    const media = [
+      ...entries.filter(entry => entry.is_image),
+      ...entries.filter(entry => entry.is_video),
+    ];
     const index = media.findIndex(entry => entry.path === openedImage.path);
     if (index < 0 || media.length < 2) return;
     const next = media[(index + direction + media.length) % media.length];
@@ -247,22 +269,17 @@ function App() {
   }
   lockSessionRef.current = lockSession;
 
-  async function logout() {
+  function logout() {
     if (logoutInProgressRef.current) return;
     logoutInProgressRef.current = true;
     videoController.current?.abort();
     videoController.current = null;
-    try {
-      const response = await api.logout();
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.detail || "Could not log out");
-      if (data.event === "logout") sessionChannelRef.current?.postMessage({ type: "logout" });
-      lockSession();
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      logoutInProgressRef.current = false;
-    }
+    sessionChannelRef.current?.postMessage({ type: "logout" });
+    lockSession();
+    api.abortPendingRequests();
+    // Drop outstanding browser requests before putting logout at the head of the queue.
+    api.logout().catch(() => {});
+    window.setTimeout(() => window.location.reload(), 0);
   }
 
   useEffect(() => {
@@ -271,7 +288,8 @@ function App() {
       videoController.current = null;
       setRoute(readRoute());
       setOpenedImage(null);
-      setSelectedPath(null);
+      setSelectedPath(returnScrollPathRef.current || null);
+      setHideSelection(Boolean(returnScrollPathRef.current));
       setVideoUrl("");
       setVideoProgress(0);
       setVideoLoading(false);
@@ -279,6 +297,18 @@ function App() {
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
+
+  useEffect(() => {
+    if (openedImage || !returnScrollPathRef.current) return;
+    const targetPath = returnScrollPathRef.current;
+    returnScrollPathRef.current = null;
+    const frame = window.requestAnimationFrame(() => {
+      const selected = [...document.querySelectorAll("[data-entry-path]")]
+        .find(node => node.dataset.entryPath === targetPath);
+      selected?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [openedImage, entries, path, unlocked]);
 
   useEffect(() => {
     const onKeyDown = event => {
@@ -308,6 +338,7 @@ function App() {
         const selectNode = node => {
           if (!node) return;
           setSelectedPath(node.dataset.entryPath);
+          setHideSelection(false);
           node.scrollIntoView({ block: "nearest", inline: "nearest" });
         };
 
@@ -373,6 +404,7 @@ function App() {
           event.preventDefault();
           typeSearchRef.current = { text: "", time: 0 };
           setSelectedPath(null);
+          setHideSelection(false);
         } else if (event.key === "Escape" && path) {
           event.preventDefault();
           navigate(parentPath(path));
@@ -655,7 +687,10 @@ function App() {
 
   return h("main", {
     onClick: event => {
-      if (!event.target.closest?.("[data-entry-path]")) setSelectedPath(null);
+      if (!event.target.closest?.("[data-entry-path]")) {
+        setSelectedPath(null);
+        setHideSelection(false);
+      }
     }
   },
     !openedImage && h("section", { class: "browser" },
@@ -706,7 +741,7 @@ function App() {
                 failed ? "Download failed" :
                   entry.status === "decrypting" || entry.preview_status === "decrypting" ? "Decrypting…" :
                     entry.status === "queued" || entry.preview_status === "queued" ? "Waiting to download…" : `Downloading… ${progress || 0}%`));
-            const selected = selectedPath === entry.path;
+            const selected = !hideSelection && selectedPath === entry.path;
             return h("li", { class: "card", key: entry.path },
               h("a", {
                 class: `${entry.is_dir ? "entry folder-entry" : "entry"}${selected ? " selected" : ""}`,
@@ -722,6 +757,7 @@ function App() {
                     event.preventDefault();
                     typeSearchRef.current = { text: "", time: 0 };
                     setSelectedPath(entry.path);
+                    setHideSelection(false);
                     return;
                   }
                   if (event.metaKey || event.ctrlKey || event.altKey) return;
@@ -740,7 +776,16 @@ function App() {
           type: "button",
           "aria-label": "Log out",
           title: "Log out",
-          onClick: logout
+          onPointerDown: event => {
+            if (event.pointerType !== "touch") return;
+            logoutPointerRef.current = true;
+            window.setTimeout(() => { logoutPointerRef.current = false; }, 750);
+            logout();
+          },
+          onClick: () => {
+            if (logoutPointerRef.current) return;
+            logout();
+          }
         }, "⏼")
       )
     ),
@@ -786,6 +831,7 @@ function App() {
           : h("div", { class: "video-stage" },
             openedImage.preview_path && openedImage.preview_status === "ready"
               ? h("img", {
+                ref: fullscreenImageRef,
                 src: `/api/image?path=${encodeURIComponent(openedImage.preview_path)}`,
                 alt: openedImage.label,
                 onError: event => retryPreview(event, `/api/image?path=${encodeURIComponent(openedImage.preview_path)}`),
