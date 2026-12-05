@@ -30,22 +30,25 @@ At first ensure rclone config created locally in `~/.config/rclone/rclone.conf` 
 <table>
   <tr>
     <th>
-      <h2>docker</h2>
-      <pre><code>docker run --rm -v ~/.config/rclone:/home/cloudview/.config/rclone:ro -p 8765:8765 cloudview "&lt;REMOTE_TYPE&gt;:&lt;PATH/TO/TARGET/FOLDER&gt;"</code></pre>
+      <h3>docker</h3>
+      <pre><code>docker run --rm -v ~/.config/rclone:/home/cloudview/.config/rclone:ro \
+    -p 8765:8765 cloudview "&lt;REMOTE_TYPE&gt;:&lt;PATH/TO/TARGET/FOLDER&gt;"</code></pre>
     </th>
   </tr>
   <tr>
     <th>
-      <h2>uv</h2>
-      <pre><code># Ensure rclone &amp; ffmpeg installed locally
-uv run --with git+https://github.com/dsp-shp/cloudview cloudview "&lt;REMOTE_TYPE&gt;:&lt;PATH/TO/TARGET/FOLDER&gt;"</code></pre>
+      <h3>uv</h3>
+      <blockquote>Ensure rclone &amp; ffmpeg installed locally</blockquote>
+      <pre><code>uv run --with git+https://github.com/dsp-shp/cloudview \ 
+    cloudview "&lt;REMOTE_TYPE&gt;:&lt;PATH/TO/TARGET/FOLDER&gt;"</code></pre>
     </th>
   </tr>
   <tr>
     <th>
-      <h2>pip</h2>pip
-      <pre><code># Ensure rclone &amp; ffmpeg installed locally
-pip install git+https://github.com/dsp-shp/cloudview &amp;&amp; cloudview "&lt;REMOTE_TYPE&gt;:&lt;PATH/TO/TARGET/FOLDER&gt;"</code></pre>
+      <h3>pip</h3>
+      <blockquote>Ensure rclone &amp; ffmpeg installed locally</blockquote>
+      <pre><code>pip install git+https://github.com/dsp-shp/cloudview &amp;&amp; \
+    cloudview "&lt;REMOTE_TYPE&gt;:&lt;PATH/TO/TARGET/FOLDER&gt;"</code></pre>
     </th>
   </tr>
 </table>
