@@ -29,6 +29,7 @@ At first ensure rclone config created locally in `~/.config/rclone/rclone.conf` 
 
 ### • docker
 ```bash
+docker build -t cloudview https://github.com/dsp-shp/cloudview && \
 docker run --rm -v ~/.config/rclone:/home/cloudview/.config/rclone:ro -p 8765:8765 \
     cloudview "{service}:{path}"
 ```
