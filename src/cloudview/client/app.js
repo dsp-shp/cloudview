@@ -1,4 +1,5 @@
 import { h, render } from "https://esm.sh/preact@10.26.4";
+import htm from "https://esm.sh/htm@3.1.1";
 import { LoginPage } from "./pages/login.js";
 import { BrowserPage } from "./pages/browser.js";
 import { PreviewPage } from "./pages/preview.js";
@@ -12,6 +13,7 @@ import { useVideo } from "./hooks/use-video.js";
 import { readRoute, retryPreview, routeUrl } from "./utils.js";
 import * as api from "./api.js";
 
+const html = htm.bind(h);
 
 function App() {
   const [route, setRoute] = useState(readRoute());
@@ -134,22 +136,51 @@ function App() {
     { title: "Other", entries: entries.filter(entry => !entry.is_dir && !entry.is_image && !entry.is_video) },
   ].filter(group => group.entries.length);
 
-  if (disconnected) return h(DisconnectedPage);
+  if (disconnected) return html`
+    <${DisconnectedPage} />
+  `;
   if (!sessionChecked) return null;
 
-  if (!unlocked) return h(LoginPage, { password, setPassword, unlockError, setUnlockError, unlockSuccess, shake, submitPassword });
+  if (!unlocked) return html`
+    <${LoginPage}
+      password=${password}
+      setPassword=${setPassword}
+      unlockError=${unlockError}
+      setUnlockError=${setUnlockError}
+      unlockSuccess=${unlockSuccess}
+      shake=${shake}
+      submitPassword=${submitPassword}
+    />
+  `;
 
-  return h("main", {
-    onClick: event => {
+  return html`
+    <main onClick=${event => {
       if (!event.target.closest?.("[data-entry-path]")) {
         setSelectedPath(null);
         setHideSelection(false);
       }
-    }
-  },
-    !openedImage && h(BrowserPage, { location, error, entries, listStale, groups, setEntries, hideSelection, selectedPath, typeSearchRef, navigate, openEntry, routeUrl, retryPreview, logoutPointerRef, logout }),
-    openedImage && h(PreviewPage, { openedImage, videoUrl, videoLoading, videoProgress, fullscreenStatus, fullscreenImageRef, retryPreview, loadVideo, setEntries, setOpenedImage, closePreview, stepMedia, previewTouchStartRef, normalViewportScaleRef, error })
-  );
+    }}>
+    ${!openedImage && html`
+      <${BrowserPage}
+      location=${location} error=${error} entries=${entries} listStale=${listStale} groups=${groups}
+      setEntries=${setEntries} hideSelection=${hideSelection} selectedPath=${selectedPath}
+      typeSearchRef=${typeSearchRef} navigate=${navigate} openEntry=${openEntry} routeUrl=${routeUrl}
+      retryPreview=${retryPreview} logoutPointerRef=${logoutPointerRef} logout=${logout}
+      />
+    `}
+    ${openedImage && html`
+      <${PreviewPage}
+      openedImage=${openedImage} videoUrl=${videoUrl} videoLoading=${videoLoading} videoProgress=${videoProgress}
+      fullscreenStatus=${fullscreenStatus} fullscreenImageRef=${fullscreenImageRef} retryPreview=${retryPreview}
+      loadVideo=${loadVideo} setEntries=${setEntries} setOpenedImage=${setOpenedImage} closePreview=${closePreview}
+      stepMedia=${stepMedia} previewTouchStartRef=${previewTouchStartRef}
+      normalViewportScaleRef=${normalViewportScaleRef} error=${error}
+      />
+    `}
+    </main>
+  `;
 }
 
-render(h(App), document.getElementById("app"));
+render(html`
+  <${App} />
+`, document.getElementById("app"));
