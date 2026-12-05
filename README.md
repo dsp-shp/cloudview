@@ -29,19 +29,22 @@ At first ensure rclone config created locally in `~/.config/rclone/rclone.conf` 
 
 ### Running with docker
 ```bash
-docker run --rm -v ~/.config/rclone:/home/cloudview/.config/rclone:ro -p 8765:8765 cloudview "{service}:{path}"
+docker run --rm -v ~/.config/rclone:/home/cloudview/.config/rclone:ro -p 8765:8765 \
+    cloudview "{service}:{path}"
 ```
 
 ### Running with uv
 ```bash
 # Ensure rclone & ffmpeg installed locally
-uv run --with git+https://github.com/dsp-shp/cloudview cloudview "{service}:{path}"
+uv run --with git+https://github.com/dsp-shp/cloudview \
+    cloudview "{service}:{path}"
 ```
 
 ### Running with pip
 ```bash
 # Ensure rclone & ffmpeg installed locally
-pip install git+https://github.com/dsp-shp/cloudview && cloudview "{service}:{path}"
+pip install git+https://github.com/dsp-shp/cloudview && \
+    cloudview "{service}:{path}"
 ```
 
 Open [127.0.0.1:8765](http://127.0.0.1:8765) in your browser and enter a password to unlock the files. Cloudview uses the same password to recognize and access the corresponding stored files. Keep it safe: files stored with a different password will not appear in the browser.
