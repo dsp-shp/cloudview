@@ -1,30 +1,27 @@
 import { h } from "https://esm.sh/preact@10.26.4";
-import htm from "https://esm.sh/htm@3.1.1";
-
-const html = htm.bind(h);
 
 export function LoginPage({ password, setPassword, unlockError, setUnlockError, unlockSuccess, shake, submitPassword }) {
-  return html`
+  return (
     <main class="login">
-    <form onSubmit=${submitPassword}>
+    <form onSubmit={submitPassword}>
       <input
         id="password"
-        class=${shake ? "shake-error" : ""}
+        class={shake ? "shake-error" : ""}
         type="password"
-        value=${password}
+        value={password}
         required
         autoFocus
         autoComplete="current-password"
-        onInput=${e => {
+        onInput={e => {
           setPassword(e.currentTarget.value);
           if (unlockError) setUnlockError(false);
         }}
-        onBlur=${e => {
+        onBlur={e => {
           const input = e.currentTarget;
           setTimeout(() => input.focus(), 0);
         }}
         placeholder="PASSWORD"
-        style=${{
+        style={{
           fontWeight: 1000,
           color: unlockSuccess ? "#00ff00" : unlockError ? "#ff3b30" : "#ffffff",
           minWidth: "0",
@@ -40,5 +37,5 @@ export function LoginPage({ password, setPassword, unlockError, setUnlockError, 
       />
     </form>
     </main>
-  `;
+  );
 }

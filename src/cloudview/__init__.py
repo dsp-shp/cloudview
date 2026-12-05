@@ -13,6 +13,24 @@ if not logger.handlers:
 logger.propagate = False
 
 
+def update_client() -> None:
+    """Update client-side code."""
+    from pathlib import Path
+    from subprocess import DEVNULL, run
+
+    run([ # noqa: PLW1510
+        "esbuild",
+        str(Path(__file__).resolve().parent / "client/src/app.jsx"),
+        "--bundle",
+        "--format=esm",
+        "--target=es2020",
+        "--jsx-factory=h",
+        "--external:https://esm.sh/preact@10.26.4",
+        "--external:https://esm.sh/preact@10.26.4/hooks",
+        "--outfile=" + str(Path(__file__).resolve().parent / "client/app.js")
+    ], stdout=DEVNULL, stderr=DEVNULL)
+
+
 def main() -> None:
     """Run service with the selected source and its path."""
     import argparse
@@ -43,7 +61,7 @@ def main() -> None:
 
     from cloudview.server.app import create_app
 
-    uvicorn.run(
+    update_client() or uvicorn.run(
         create_app(source_path, args.use_cache),
         host=args.host,
         port=args.port,
