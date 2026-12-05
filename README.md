@@ -27,31 +27,20 @@ options:
 
 At first ensure rclone config created locally in `~/.config/rclone/rclone.conf` if you want to use cloud storage. See [official configuration guide](https://rclone.org/docs/#configure) for more details.
 
-<table>
-  <tr>
-    <th>
-      <h3>docker</h3>
-      <pre><code>docker run --rm -v ~/.config/rclone:/home/cloudview/.config/rclone:ro \
-    -p 8765:8765 cloudview "&lt;REMOTE_TYPE&gt;:&lt;PATH/TO/TARGET/FOLDER&gt;"</code></pre>
-    </th>
-  </tr>
-  <tr>
-    <th>
-      <h3>uv</h3>
-      <blockquote>Ensure rclone &amp; ffmpeg installed locally</blockquote>
-      <pre><code>uv run --with git+https://github.com/dsp-shp/cloudview \ 
-    cloudview "&lt;REMOTE_TYPE&gt;:&lt;PATH/TO/TARGET/FOLDER&gt;"</code></pre>
-    </th>
-  </tr>
-  <tr>
-    <th>
-      <h3>pip</h3>
-      <blockquote>Ensure rclone &amp; ffmpeg installed locally</blockquote>
-      <pre><code>pip install git+https://github.com/dsp-shp/cloudview &amp;&amp; \
-    cloudview "&lt;REMOTE_TYPE&gt;:&lt;PATH/TO/TARGET/FOLDER&gt;"</code></pre>
-    </th>
-  </tr>
-</table>
+- ### docker
+    ```bash
+    docker run --rm -v ~/.config/rclone:/home/cloudview/.config/rclone:ro -p 8765:8765 cloudview "<REMOTE_TYPE>:<PATH/TO/TARGET/FOLDER>"
+    ```
+- ### uv
+    ```bash
+    # Ensure rclone & ffmpeg installed locally
+    uv run --with git+https://github.com/dsp-shp/cloudview cloudview "<REMOTE_TYPE>:<PATH/TO/TARGET/FOLDER>"
+    ```
+- ### pip
+    ```bash
+    # Ensure rclone & ffmpeg installed locally
+    pip install git+https://github.com/dsp-shp/cloudview && cloudview "<REMOTE_TYPE>:<PATH/TO/TARGET/FOLDER>"
+    ```
 
 Open [127.0.0.1:8765](http://127.0.0.1:8765) in your browser and enter a password to unlock the files. Cloudview uses the same password to recognize and access the corresponding stored files. Keep it safe: files stored with a different password will not appear in the browser.
 
