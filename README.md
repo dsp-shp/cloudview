@@ -7,7 +7,7 @@ Cloudview is a private file browser for local folders and cloud storage. It uses
 ## Requirements
 - Python 3.13 or later
 - [ffmpeg](https://www.ffmpeg.org/)
-- [rclone](https://rclone.org/install/) if you want to use cloud storage
+- [rclone](https://rclone.org/install/)
 
 ## Usage
 ```text
@@ -27,20 +27,20 @@ options:
 
 At first ensure rclone config created locally in `~/.config/rclone/rclone.conf` if you want to use cloud storage. See [official configuration guide](https://rclone.org/docs/#configure) for more details.
 
-### Running with docker
+### • docker
 ```bash
 docker run --rm -v ~/.config/rclone:/home/cloudview/.config/rclone:ro -p 8765:8765 \
     cloudview "{service}:{path}"
 ```
 
-### Running with uv
+### • uv
 ```bash
 # Ensure rclone & ffmpeg installed locally
 uv run --with git+https://github.com/dsp-shp/cloudview \
     cloudview "{service}:{path}"
 ```
 
-### Running with pip
+### • pip
 ```bash
 # Ensure rclone & ffmpeg installed locally
 pip install git+https://github.com/dsp-shp/cloudview && \
