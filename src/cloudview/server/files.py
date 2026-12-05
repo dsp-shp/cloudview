@@ -10,7 +10,7 @@ from typing import ClassVar
 
 import py7zr
 
-from cloudview.encryption import Key
+from cloudview.server.encryption import Key
 
 logger = logging.getLogger(__name__)
 
@@ -96,7 +96,7 @@ class OtherEncryptMixin:
     """Archive plaintext files without compression and encrypt the 7z headers."""
 
     def encrypt_content(self) -> None:
-        from cloudview.utils import create_thumbnail
+        from cloudview.server.utils import create_thumbnail
         with py7zr.SevenZipFile(
             self.encrypted_path,
             mode="w",

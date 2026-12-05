@@ -41,7 +41,7 @@ def main() -> None:
     if ":" not in source_path:
         source_path = f"local:{source_path}"
 
-    from cloudview.app import create_app
+    from cloudview.server.app import create_app
 
     uvicorn.run(
         create_app(source_path, args.use_cache),

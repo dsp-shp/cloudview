@@ -9,8 +9,8 @@ from pathlib import Path
 
 from tqdm import tqdm
 
-from cloudview.encryption import Key
-from cloudview.files import _try_decrypt_name, process_file
+from cloudview.server.encryption import Key
+from cloudview.server.files import _try_decrypt_name, process_file
 
 logger = logging.getLogger(__name__)
 

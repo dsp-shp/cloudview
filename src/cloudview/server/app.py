@@ -28,8 +28,8 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from cloudview import SERVICE
-from cloudview.encryption import Key
-from cloudview.files import IMAGE_SUFFIXES, File, process_file
+from cloudview.server.encryption import Key
+from cloudview.server.files import IMAGE_SUFFIXES, File, process_file
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +37,8 @@ VIDEO_SUFFIXES = frozenset({".mp4", ".mov", ".mkv", ".avi", ".webm"})
 REMOTE_LIST_TTL = 2.0
 REMOTE_TYPE_TTL = 10.0
 VIDEO_PREVIEW_DELAY = 0
-CLIENT_DIR = Path(__file__).parent / "client"
+CLIENT_DIR = Path(__file__).parents[1] / "client"
+print(CLIENT_DIR)
 INDEX_HTML = (CLIENT_DIR / "index.html").read_text()
 
 
