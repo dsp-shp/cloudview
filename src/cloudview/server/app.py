@@ -534,19 +534,23 @@ class RemoteStore:
         return self.downloads.get(self.relative(source), Download("deferred"))
 
     async def _download(self, source: str, cached: Path, local: Path, item: Download) -> None:
+        temporary_cache = cached.with_name(f".{cached.name}.{uuid.uuid4().hex}.part")
         try:
             if item.cancel_event.is_set():
                 raise DownloadCancelled(source)
             item.status = "downloading"
             cached.parent.mkdir(parents=True, exist_ok=True)
             local.parent.mkdir(parents=True, exist_ok=True)
-            downloaded_here = False
             if not cached.is_file():
-                await asyncio.to_thread(self._copy_to, source, cached, item)
-                downloaded_here = True
+                try:
+                    await asyncio.to_thread(self._copy_to, source, temporary_cache, item)
+                    # Publish only complete downloads. A directory switch can
+                    # cancel another transfer, but must not discard a file that
+                    # rclone finished just before the cancellation was observed.
+                    temporary_cache.replace(cached)
+                finally:
+                    temporary_cache.unlink(missing_ok=True)
             if item.cancel_event.is_set():
-                if downloaded_here:
-                    cached.unlink(missing_ok=True)
                 raise DownloadCancelled(source)
             item.progress = 100
             item.status = "decrypting"
@@ -569,6 +573,8 @@ class RemoteStore:
             logger.exception("Could not download/decrypt remote object %s", source)
             item.status = "failed"
             item.error = str(exc) or "Could not download file"
+        finally:
+            temporary_cache.unlink(missing_ok=True)
 
 
 @asynccontextmanager

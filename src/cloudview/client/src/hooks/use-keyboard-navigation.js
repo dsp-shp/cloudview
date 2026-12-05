@@ -1,4 +1,4 @@
-import { useEffect } from "https://esm.sh/preact@10.26.4/hooks";
+import { useEffect, useRef } from "https://esm.sh/preact@10.26.4/hooks";
 import { parentPath, routeUrl } from "../utils.js";
 
 export function useKeyboardNavigation({
@@ -6,6 +6,8 @@ export function useKeyboardNavigation({
   selectedPath, setSelectedPath, setHideSelection, entries, path, navigate,
   openEntry, typeSearchRef,
 }) {
+  const keyboardCursorRef = useRef(null);
+
   useEffect(() => {
     const onKeyDown = event => {
       if (unlocked && event.ctrlKey && event.key.toLowerCase() === "c") {
@@ -30,9 +32,12 @@ export function useKeyboardNavigation({
         }
       } else if (unlocked && !["INPUT", "TEXTAREA", "SELECT"].includes(event.target?.tagName)) {
         const nodes = [...document.querySelectorAll("[data-entry-path]")];
-        const selectedIndex = nodes.findIndex(node => node.dataset.entryPath === selectedPath);
+        // Keep the keyboard cursor even when Escape hides the visible highlight.
+        const cursorPath = selectedPath || keyboardCursorRef.current;
+        const selectedIndex = nodes.findIndex(node => node.dataset.entryPath === cursorPath);
         const selectNode = node => {
           if (!node) return;
+          keyboardCursorRef.current = node.dataset.entryPath;
           setSelectedPath(node.dataset.entryPath);
           setHideSelection(false);
           node.scrollIntoView({ block: "nearest", inline: "nearest" });

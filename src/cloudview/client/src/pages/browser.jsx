@@ -12,7 +12,7 @@ export function BrowserPage(props) {
     <section class="browser">
       <div id="location">{location}</div>
       <div id="error" role="alert">{error}</div>
-      <div id="entries">
+      <div id="entries" class={!hideSelection && selectedPath ? "has-selection" : ""}>
         {listStale && entries.length === 0 && <p role="status">Loading directory…</p>}
         {groups.map(group => (
           <section class="entry-group" key={group.title}>
@@ -25,12 +25,18 @@ export function BrowserPage(props) {
                 const previewReady = entry.preview_status
                   ? entry.preview_status === "ready"
                   : entry.status === "ready";
-                const preview = entry.preview_path
-                  ? <img
+                const preview = [
+                  <span
+                    class="placeholder"
+                    aria-hidden="true"
+                    dangerouslySetInnerHTML={{ __html: entry.is_dir ? IconFolder : entry.is_image ? "🖼️" : isVideo ? "🎬" : "📄" }}
+                  />,
+                  entry.preview_path && <img
                       src={previewUrl}
                       alt={entry.label}
                       loading="lazy"
                       onError={event => {
+                        event.currentTarget.parentElement.classList.remove("has-image");
                         const statusKey = entry.is_image ? "status" : "preview_status";
                         const progressKey = entry.is_image ? "progress" : "preview_progress";
                         setEntries(current => current.map(item => item.path === entry.path
@@ -38,13 +44,12 @@ export function BrowserPage(props) {
                           : item));
                         retryPreview(event, previewUrl);
                       }}
-                      onLoad={event => { event.currentTarget.dataset.retries = "0"; }}
-                    />
-                  : <span
-                      class="placeholder"
-                      aria-hidden="true"
-                      dangerouslySetInnerHTML={{ __html: entry.is_dir ? IconFolder : isVideo ? "🎬" : "📄" }}
-                    />;
+                      onLoad={event => {
+                        event.currentTarget.dataset.retries = "0";
+                        event.currentTarget.parentElement.classList.add("has-image");
+                      }}
+                    />,
+                ];
                 const active = status => ["queued", "downloading", "decrypting"].includes(status);
                 const failed = entry.status === "failed" || entry.preview_status === "failed";
                 const pending = active(entry.status) || active(entry.preview_status) || failed;

@@ -132,34 +132,39 @@ function BrowserPage(props) {
     logoutPointerRef,
     logout: logout2
   } = props;
-  return /* @__PURE__ */ h2("section", { class: "browser" }, /* @__PURE__ */ h2("div", { id: "location" }, location), /* @__PURE__ */ h2("div", { id: "error", role: "alert" }, error), /* @__PURE__ */ h2("div", { id: "entries" }, listStale && entries.length === 0 && /* @__PURE__ */ h2("p", { role: "status" }, "Loading directory\u2026"), groups.map((group) => /* @__PURE__ */ h2("section", { class: "entry-group", key: group.title }, /* @__PURE__ */ h2("h2", { class: "group-title" }, group.title, " \xB7 ", group.entries.length), /* @__PURE__ */ h2("ul", { class: group.title === "Folders" ? "entry-grid folder-list" : "entry-grid" }, group.entries.map((entry) => {
+  return /* @__PURE__ */ h2("section", { class: "browser" }, /* @__PURE__ */ h2("div", { id: "location" }, location), /* @__PURE__ */ h2("div", { id: "error", role: "alert" }, error), /* @__PURE__ */ h2("div", { id: "entries", class: !hideSelection && selectedPath ? "has-selection" : "" }, listStale && entries.length === 0 && /* @__PURE__ */ h2("p", { role: "status" }, "Loading directory\u2026"), groups.map((group) => /* @__PURE__ */ h2("section", { class: "entry-group", key: group.title }, /* @__PURE__ */ h2("h2", { class: "group-title" }, group.title, " \xB7 ", group.entries.length), /* @__PURE__ */ h2("ul", { class: group.title === "Folders" ? "entry-grid folder-list" : "entry-grid" }, group.entries.map((entry) => {
     const isVideo = entry.is_video;
     const previewUrl = entry.preview_path ? `/api/image?path=${encodeURIComponent(entry.preview_path)}${entry.is_image ? "&size=thumbnail" : ""}` : "";
     const previewReady = entry.preview_status ? entry.preview_status === "ready" : entry.status === "ready";
-    const preview = entry.preview_path ? /* @__PURE__ */ h2(
-      "img",
-      {
-        src: previewUrl,
-        alt: entry.label,
-        loading: "lazy",
-        onError: (event) => {
-          const statusKey = entry.is_image ? "status" : "preview_status";
-          const progressKey = entry.is_image ? "progress" : "preview_progress";
-          setEntries((current) => current.map((item) => item.path === entry.path ? { ...item, [statusKey]: "downloading", [progressKey]: item[progressKey] || 0 } : item));
-          retryPreview2(event, previewUrl);
-        },
-        onLoad: (event) => {
-          event.currentTarget.dataset.retries = "0";
+    const preview = [
+      /* @__PURE__ */ h2(
+        "span",
+        {
+          class: "placeholder",
+          "aria-hidden": "true",
+          dangerouslySetInnerHTML: { __html: entry.is_dir ? IconFolder : entry.is_image ? "\u{1F5BC}\uFE0F" : isVideo ? "\u{1F3AC}" : "\u{1F4C4}" }
         }
-      }
-    ) : /* @__PURE__ */ h2(
-      "span",
-      {
-        class: "placeholder",
-        "aria-hidden": "true",
-        dangerouslySetInnerHTML: { __html: entry.is_dir ? IconFolder : isVideo ? "\u{1F3AC}" : "\u{1F4C4}" }
-      }
-    );
+      ),
+      entry.preview_path && /* @__PURE__ */ h2(
+        "img",
+        {
+          src: previewUrl,
+          alt: entry.label,
+          loading: "lazy",
+          onError: (event) => {
+            event.currentTarget.parentElement.classList.remove("has-image");
+            const statusKey = entry.is_image ? "status" : "preview_status";
+            const progressKey = entry.is_image ? "progress" : "preview_progress";
+            setEntries((current) => current.map((item) => item.path === entry.path ? { ...item, [statusKey]: "downloading", [progressKey]: item[progressKey] || 0 } : item));
+            retryPreview2(event, previewUrl);
+          },
+          onLoad: (event) => {
+            event.currentTarget.dataset.retries = "0";
+            event.currentTarget.parentElement.classList.add("has-image");
+          }
+        }
+      )
+    ];
     const active = (status) => ["queued", "downloading", "decrypting"].includes(status);
     const failed = entry.status === "failed" || entry.preview_status === "failed";
     const pending = active(entry.status) || active(entry.preview_status) || failed;
@@ -320,7 +325,7 @@ function DisconnectedPage() {
 }
 
 // src/app.jsx
-import { useEffect as useEffect5, useRef as useRef5, useState as useState4 } from "https://esm.sh/preact@10.26.4/hooks";
+import { useEffect as useEffect5, useRef as useRef6, useState as useState4 } from "https://esm.sh/preact@10.26.4/hooks";
 
 // src/hooks/use-session.js
 import { useEffect, useRef, useState } from "https://esm.sh/preact@10.26.4/hooks";
@@ -774,7 +779,7 @@ function useNavigation({
 }
 
 // src/hooks/use-keyboard-navigation.js
-import { useEffect as useEffect4 } from "https://esm.sh/preact@10.26.4/hooks";
+import { useEffect as useEffect4, useRef as useRef4 } from "https://esm.sh/preact@10.26.4/hooks";
 function useKeyboardNavigation({
   unlocked,
   openedImage,
@@ -791,6 +796,7 @@ function useKeyboardNavigation({
   openEntry,
   typeSearchRef
 }) {
+  const keyboardCursorRef = useRef4(null);
   useEffect4(() => {
     const onKeyDown = (event) => {
       if (unlocked && event.ctrlKey && event.key.toLowerCase() === "c") {
@@ -815,9 +821,11 @@ function useKeyboardNavigation({
         }
       } else if (unlocked && !["INPUT", "TEXTAREA", "SELECT"].includes(event.target?.tagName)) {
         const nodes = [...document.querySelectorAll("[data-entry-path]")];
-        const selectedIndex = nodes.findIndex((node) => node.dataset.entryPath === selectedPath);
+        const cursorPath = selectedPath || keyboardCursorRef.current;
+        const selectedIndex = nodes.findIndex((node) => node.dataset.entryPath === cursorPath);
         const selectNode = (node) => {
           if (!node) return;
+          keyboardCursorRef.current = node.dataset.entryPath;
           setSelectedPath(node.dataset.entryPath);
           setHideSelection(false);
           node.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -912,12 +920,12 @@ function useKeyboardNavigation({
 }
 
 // src/hooks/use-video.js
-import { useRef as useRef4, useState as useState3 } from "https://esm.sh/preact@10.26.4/hooks";
+import { useRef as useRef5, useState as useState3 } from "https://esm.sh/preact@10.26.4/hooks";
 function useVideo({ setError }) {
   const [videoUrl, setVideoUrl] = useState3("");
   const [videoLoading, setVideoLoading] = useState3(false);
   const [videoProgress, setVideoProgress] = useState3(0);
-  const controllerRef = useRef4(null);
+  const controllerRef = useRef5(null);
   function abort() {
     controllerRef.current?.abort();
     controllerRef.current = null;
@@ -981,11 +989,11 @@ function App() {
   const [error, setError] = useState4("");
   const [openedImage, setOpenedImage] = useState4(null);
   const [disconnected, setDisconnected] = useState4(false);
-  const fullscreenImageRef = useRef5(null);
-  const logoutPointerRef = useRef5(false);
-  const selectedEntryRef = useRef5(null);
-  const previewTouchStartRef = useRef5(null);
-  const normalViewportScaleRef = useRef5(window.visualViewport?.scale ?? 1);
+  const fullscreenImageRef = useRef6(null);
+  const logoutPointerRef = useRef6(false);
+  const selectedEntryRef = useRef6(null);
+  const previewTouchStartRef = useRef6(null);
+  const normalViewportScaleRef = useRef6(window.visualViewport?.scale ?? 1);
   const fullscreenStatus = openedImage?.preview_path ? openedImage.preview_status : openedImage?.status;
   const path = route.path;
   const video = useVideo({ setError });
