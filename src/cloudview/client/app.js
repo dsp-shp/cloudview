@@ -134,7 +134,7 @@ function BrowserPage(props) {
   } = props;
   return /* @__PURE__ */ h2("section", { class: "browser" }, /* @__PURE__ */ h2("div", { id: "location" }, location), /* @__PURE__ */ h2("div", { id: "error", role: "alert" }, error), /* @__PURE__ */ h2("div", { id: "entries" }, listStale && entries.length === 0 && /* @__PURE__ */ h2("p", { role: "status" }, "Loading directory\u2026"), groups.map((group) => /* @__PURE__ */ h2("section", { class: "entry-group", key: group.title }, /* @__PURE__ */ h2("h2", { class: "group-title" }, group.title, " \xB7 ", group.entries.length), /* @__PURE__ */ h2("ul", { class: group.title === "Folders" ? "entry-grid folder-list" : "entry-grid" }, group.entries.map((entry) => {
     const isVideo = entry.is_video;
-    const previewUrl = entry.preview_path ? `/api/image?path=${encodeURIComponent(entry.preview_path)}` : "";
+    const previewUrl = entry.preview_path ? `/api/image?path=${encodeURIComponent(entry.preview_path)}${entry.is_image ? "&size=thumbnail" : ""}` : "";
     const previewReady = entry.preview_status ? entry.preview_status === "ready" : entry.status === "ready";
     const preview = entry.preview_path ? /* @__PURE__ */ h2(
       "img",

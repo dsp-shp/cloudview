@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
 import json
 import logging
 import mimetypes
+import os
 import secrets
 import shlex
 import shutil
@@ -25,6 +27,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
+from PIL import Image, ImageOps
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from cloudview import SERVICE
@@ -78,6 +81,37 @@ class Download:
 
 class DownloadCancelled(Exception):
     """Raised when a download is no longer needed by the active directory."""
+
+
+def create_image_thumbnail(source: Path, target: Path) -> None:
+    """Write a cached WebP cover whose shorter edge is 256 pixels."""
+    if target.is_file():
+        return
+
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary: Path | None = None
+    try:
+        with Image.open(source) as opened:
+            opened.seek(0)
+            image = ImageOps.exif_transpose(opened)
+            width, height = image.size
+            if not width or not height:
+                raise ValueError("image has invalid dimensions")
+            scale = 256 / min(width, height)
+            size = (max(1, round(width * scale)), max(1, round(height * scale)))
+            if image.mode not in {"RGB", "RGBA"}:
+                image = image.convert("RGBA" if "transparency" in image.info else "RGB")
+            image = image.resize(size, Image.Resampling.LANCZOS)
+
+            with tempfile.NamedTemporaryFile(
+                dir=target.parent, suffix=".webp", delete=False
+            ) as output:
+                temporary = Path(output.name)
+            image.save(temporary, format="WEBP", quality=82, method=4)
+        os.replace(temporary, target)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
 
 
 @dataclass
@@ -443,6 +477,12 @@ class RemoteStore:
         relative = self.relative(source)
         decrypted_parts = [self._plain_name(part) for part in Path(relative).parts]
         return self.cache / relative, self.workspace.joinpath(*decrypted_parts)
+
+    def thumbnail_path(self, source: str) -> Path:
+        relative = self.relative(source)
+        cache_key = hashlib.sha256(relative.encode("utf-8")).hexdigest()
+        _, local = self.local_paths(source)
+        return local.parent / ".thumbnails" / f"{cache_key}.webp"
 
     def _plain_name(self, name: str) -> str:
         try:
@@ -843,7 +883,11 @@ def create_app(
         return {"opened": True}
 
     @app.get("/api/image")
-    async def get_image(path: str = Query(...)) -> Response:
+    async def get_image(
+        path: str = Query(...), size: str = Query(default="original")
+    ) -> Response:
+        if size not in {"original", "thumbnail"}:
+            raise HTTPException(status_code=422, detail="Unsupported image size")
         source = store().source(path)
         if not has_source_access():
             raise HTTPException(status_code=404, detail="Image not found")
@@ -853,6 +897,13 @@ def create_app(
         if state.status != "ready":
             return Response(status_code=202, headers={"Retry-After": "1"})
         _, local = store().local_paths(source)
+        if size == "thumbnail":
+            thumbnail = store().thumbnail_path(source)
+            try:
+                await asyncio.to_thread(create_image_thumbnail, local, thumbnail)
+                return FileResponse(thumbnail, media_type="image/webp")
+            except Exception:
+                logger.warning("Could not create image thumbnail for %s", source, exc_info=True)
         return FileResponse(local, media_type=mimetypes.guess_type(local.name)[0] or "application/octet-stream")
 
     @app.post("/api/video/jobs")

@@ -12,6 +12,7 @@ dependencies = [
     "uvicorn",
     "ipython",
     "ffmpeg-python",
+    "pillow",
     "cryptography>=37",
     "py7zr",
     "tqdm"

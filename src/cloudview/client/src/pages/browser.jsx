@@ -21,7 +21,7 @@ export function BrowserPage(props) {
               {group.entries.map(entry => {
                 const isVideo = entry.is_video;
                 const previewUrl = entry.preview_path
-                  ? `/api/image?path=${encodeURIComponent(entry.preview_path)}` : "";
+                  ? `/api/image?path=${encodeURIComponent(entry.preview_path)}${entry.is_image ? "&size=thumbnail" : ""}` : "";
                 const previewReady = entry.preview_status
                   ? entry.preview_status === "ready"
                   : entry.status === "ready";
