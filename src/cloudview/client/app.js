@@ -1,7 +1,7 @@
-// src/app.jsx
+// src/cloudview/client/src/app.jsx
 import { h as h5, render } from "https://esm.sh/preact@10.26.4";
 
-// src/pages/login.jsx
+// src/cloudview/client/src/pages/login.jsx
 import { h } from "https://esm.sh/preact@10.26.4";
 function LoginPage({ password, setPassword, unlockError, setUnlockError, unlockSuccess, shake, submitPassword }) {
   return /* @__PURE__ */ h("main", { class: "login" }, /* @__PURE__ */ h("form", { onSubmit: submitPassword }, /* @__PURE__ */ h(
@@ -40,10 +40,10 @@ function LoginPage({ password, setPassword, unlockError, setUnlockError, unlockS
   )));
 }
 
-// src/pages/browser.jsx
+// src/cloudview/client/src/pages/browser.jsx
 import { h as h2 } from "https://esm.sh/preact@10.26.4";
 
-// src/icons/folder.js
+// src/cloudview/client/src/icons/folder.js
 var IconFolder = `<svg width="24" height="24" viewBox="0 0 1024 1024" fill="none" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
 <mask id="mask0_1_64" style="mask-type:alpha" maskUnits="userSpaceOnUse" x="42" y="124" width="940" height="790">
 <use xlink:href="#stroke0_1_64" fill="url(#paint0_linear_1_64)"/>
@@ -111,7 +111,7 @@ var IconFolder = `<svg width="24" height="24" viewBox="0 0 1024 1024" fill="none
 </svg>
 `;
 
-// src/pages/browser.jsx
+// src/cloudview/client/src/pages/browser.jsx
 function BrowserPage(props) {
   const {
     location,
@@ -223,7 +223,7 @@ function BrowserPage(props) {
   )));
 }
 
-// src/pages/preview.jsx
+// src/cloudview/client/src/pages/preview.jsx
 import { h as h3 } from "https://esm.sh/preact@10.26.4";
 function PreviewPage(props) {
   const {
@@ -318,19 +318,19 @@ function PreviewPage(props) {
   );
 }
 
-// src/pages/disconnected.jsx
+// src/cloudview/client/src/pages/disconnected.jsx
 import { h as h4 } from "https://esm.sh/preact@10.26.4";
 function DisconnectedPage() {
   return /* @__PURE__ */ h4("main", { class: "disconnected" }, "DISCONNECTED");
 }
 
-// src/app.jsx
+// src/cloudview/client/src/app.jsx
 import { useEffect as useEffect5, useRef as useRef6, useState as useState4 } from "https://esm.sh/preact@10.26.4/hooks";
 
-// src/hooks/use-session.js
+// src/cloudview/client/src/hooks/use-session.js
 import { useEffect, useRef, useState } from "https://esm.sh/preact@10.26.4/hooks";
 
-// src/api.js
+// src/cloudview/client/src/api.js
 var pendingRequests = /* @__PURE__ */ new Set();
 function request(url, options = {}) {
   const controller = new AbortController();
@@ -381,7 +381,7 @@ function videoJob(jobId, signal) {
   return request(`/api/video/jobs/${encodeURIComponent(jobId)}`, { signal });
 }
 
-// src/hooks/use-session.js
+// src/cloudview/client/src/hooks/use-session.js
 function useSession({ onLock, onLogout }) {
   const [unlocked, setUnlocked] = useState(false);
   const [sessionChecked, setSessionChecked] = useState(false);
@@ -502,10 +502,10 @@ function useSession({ onLock, onLogout }) {
   };
 }
 
-// src/hooks/use-directory.js
+// src/cloudview/client/src/hooks/use-directory.js
 import { useEffect as useEffect2, useRef as useRef2, useState as useState2 } from "https://esm.sh/preact@10.26.4/hooks";
 
-// src/utils.js
+// src/cloudview/client/src/utils.js
 function readRoute() {
   return {
     path: window.location.pathname.split("/").filter(Boolean).map(decodeURIComponent).join("/")
@@ -528,7 +528,7 @@ function retryPreview(event, src) {
   }, Math.min(500 * (retries + 1), 3e3));
 }
 
-// src/hooks/use-directory.js
+// src/cloudview/client/src/hooks/use-directory.js
 function useDirectory({ path, unlocked, openedImage, setOpenedImage, setError, selectedEntryRef }) {
   const [entries, setEntries] = useState2([]);
   const [listStale, setListStale] = useState2(false);
@@ -686,7 +686,7 @@ function useDirectory({ path, unlocked, openedImage, setOpenedImage, setError, s
   return { entries, setEntries, listStale, location, reset };
 }
 
-// src/hooks/use-navigation.js
+// src/cloudview/client/src/hooks/use-navigation.js
 import { useEffect as useEffect3, useRef as useRef3 } from "https://esm.sh/preact@10.26.4/hooks";
 function useNavigation({
   route,
@@ -778,7 +778,7 @@ function useNavigation({
   return { path, navigate, openEntry, closePreview, stepMedia, reset, typeSearchRef };
 }
 
-// src/hooks/use-keyboard-navigation.js
+// src/cloudview/client/src/hooks/use-keyboard-navigation.js
 import { useEffect as useEffect4, useRef as useRef4 } from "https://esm.sh/preact@10.26.4/hooks";
 function useKeyboardNavigation({
   unlocked,
@@ -919,7 +919,7 @@ function useKeyboardNavigation({
   ]);
 }
 
-// src/hooks/use-video.js
+// src/cloudview/client/src/hooks/use-video.js
 import { useRef as useRef5, useState as useState3 } from "https://esm.sh/preact@10.26.4/hooks";
 function useVideo({ setError }) {
   const [videoUrl, setVideoUrl] = useState3("");
@@ -981,7 +981,7 @@ function useVideo({ setError }) {
   return { videoUrl, videoLoading, videoProgress, abort, reset, close, loadVideo };
 }
 
-// src/app.jsx
+// src/cloudview/client/src/app.jsx
 function App() {
   const [route, setRoute] = useState4(readRoute());
   const [selectedPath, setSelectedPath] = useState4(null);
