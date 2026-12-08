@@ -41,7 +41,7 @@ class Directory:
         """Return a descriptor for the same directory under its encrypted name."""
         return EncryptedDirectory(self.encrypted_path, self.key)
 
-    def encrypt_recursively(self, ignore_patterns: set[str]) -> EncryptedDirectory:
+    def encrypt_recursively(self, ignore_patterns: set[str] | None = None) -> EncryptedDirectory:
         """Create an encrypted sibling directory, preserving this source tree."""
         if self.encrypted:
             raise ValueError("Directory is already encrypted")
@@ -91,7 +91,7 @@ class EncryptedDirectory(Directory):
         return Directory(target_root, self.key)
 
 
-def _encrypt_tree(source: Path, target: Path, key: Key, progress: tqdm, ignore_patterns: set[str]) -> None:
+def _encrypt_tree(source: Path, target: Path, key: Key, progress: tqdm, ignore_patterns: set[str] | None = None) -> None:
     for child in source.iterdir():
         progress.update(1)
         if child.is_symlink():
@@ -111,7 +111,7 @@ def _encrypt_tree(source: Path, target: Path, key: Key, progress: tqdm, ignore_p
             _encrypt_tree(child, target_child, key, progress, ignore_patterns)
             continue
 
-        if re.match("|".join(ignore_patterns), child.name):
+        if ignore_patterns and re.match("|".join(ignore_patterns), child.name):
             logger.debug(f"Ignoring file {child} due to ignore patterns")
             continue
         file = process_file(child, key)

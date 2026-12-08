@@ -11,9 +11,8 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM, AESSIV
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-_ENCRYPTION_SECRET = bytes.fromhex('636c6f756476696577')
-_KDF_SALT = _ENCRYPTION_SECRET + b'/name-key/v1'
-_AAD = [_ENCRYPTION_SECRET + b'/filename/v1']
+_KDF_SALT = b'/name-key/v1'
+_AAD = [b'/filename/v1']
 _SCRYPT_N = 1 << 15
 _SCRYPT_R = 8
 _SCRYPT_P = 1
@@ -24,7 +23,7 @@ _CONTENT_NONCE_BYTES = 12
 _CONTENT_HEADER_BYTES = (
     len(_CONTENT_MAGIC) + _CONTENT_SALT_BYTES + _CONTENT_NONCE_BYTES
 )
-_CONTENT_INFO = _ENCRYPTION_SECRET + b'/file-content/v1'
+_CONTENT_INFO = b'/file-content/v1'
 
 
 class Key:
